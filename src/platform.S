@@ -514,6 +514,8 @@ platform_go_native:
     // Raspberry Pi 3: the SD card on the Arasan controller, from scratch.
     movz x0, #(PI_EMMC & 0xffff)
     movk x0, #(PI_EMMC >> 16), lsl #16
+    mov x1, #0                  // base clock from the capabilities
+    mov x2, #SD_F_GPIO
     bl sd_init
     cbnz x0, plat_dead
     bl plat_pi_partition
