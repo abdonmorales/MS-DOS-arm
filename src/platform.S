@@ -203,8 +203,7 @@ plat_poll_key:
     cbz w0, 1f
     ret
 1:
-    mov x0, #0
-    ret
+    b usb_poll_key              // no UART byte: the USB keyboard (src/usb.S)
 2:
     frame
     sub sp, sp, #16
@@ -461,6 +460,7 @@ platform_go_native:
     bl plat_find_disk
     cbnz x0, plat_fail
 12:
+    bl usb_reserve              // USB DMA pages, while boot services run
     // ExitBootServices needs the current memory map key; retry once if the
     // map changed between the two calls.
     mov x19, #2

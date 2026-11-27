@@ -57,6 +57,7 @@ efi_main:
     address x0, plat_pi_message
 1:
     bl puts
+    bl usb_boot                 // native mode: USB keyboard and disk
     bl fat_print_backend
     adrp x0, boot_read_only     // live system (CD/ISO): A: cannot be written,
     ldr x0, [x0, :lo12:boot_read_only]  // so the write self-test is skipped
@@ -69,6 +70,7 @@ efi_main:
     cbnz x0, boot_failed
 3:
     bl config_process
+    bl usb_mount                // the USB disk after the DEVICE= drives
     address x0, config_shell_program
     ldr x0, [x0]
     cbz x0, 1f
@@ -1217,6 +1219,9 @@ selftest_saved_cwd: .skip 256
 .include "src/disks.S"
 .include "src/platform.S"
 .include "src/sdhci.S"
+.include "src/usb.S"
+.include "src/xhci.S"
+.include "src/dwc2.S"
 .include "src/api_test.S"
 .include "src/search.S"
 
