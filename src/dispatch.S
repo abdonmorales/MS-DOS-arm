@@ -7,6 +7,7 @@
 // the DOS error code in x0. Every failing call is recorded for 59h.
 .equ DOS_MAX_FUNCTION, 0x6c
 .equ ARMDOS_DISK_FUNCTION, 0xe0  // ARM DOS extension: table slot 6Dh
+.equ ARMDOS_LAST_FUNCTION, 0xe4  // E0h-E4h fill slots 6Dh-71h
 .equ SDA_CRITICAL, 0
 .equ SDA_INDOS, 1
 .equ SDA_EXPLICIT, 2
@@ -40,6 +41,26 @@ dos_call_dispatch:
     ldp x2, x3, [sp, #16]
     ldp x0, x1, [sp], #64
 1:
+    // Every DOS call is an idle point for the PRINT spooler (src/print.S):
+    // no file system operation is in progress when a call starts.
+    adrp x9, print_state
+    add x9, x9, :lo12:print_state
+    ldr x10, [x9, #PS_COUNT]
+    ldr x11, [x9, #PS_MSG_LEN]
+    orr x10, x10, x11
+    cbz x10, 3f
+    stp x0, x1, [sp, #-80]!
+    stp x2, x3, [sp, #16]
+    stp x4, x5, [sp, #32]
+    stp x6, x7, [sp, #48]
+    str x8, [sp, #64]
+    bl print_spool_idle
+    ldr x8, [sp, #64]
+    ldp x6, x7, [sp, #48]
+    ldp x4, x5, [sp, #32]
+    ldp x2, x3, [sp, #16]
+    ldp x0, x1, [sp], #80
+3:
     adr x9, dos_table
     ldrsw x10, [x9, w8, uxtw #2]
     add x10, x9, x10
@@ -54,9 +75,10 @@ dos_call_dispatch:
     ldp x29, x30, [sp], #16
     ret
 dos_call_extension:
-    cmp w8, #ARMDOS_DISK_FUNCTION
-    b.ne dos_call_invalid
-    mov w8, #(DOS_MAX_FUNCTION + 1)
+    sub w9, w8, #ARMDOS_DISK_FUNCTION
+    cmp w9, #(ARMDOS_LAST_FUNCTION - ARMDOS_DISK_FUNCTION)
+    b.hi dos_call_invalid
+    add w8, w9, #(DOS_MAX_FUNCTION + 1)
     b dos_call_dispatch
 dos_call_invalid:
     mov x0, #1
@@ -182,6 +204,16 @@ dos_table:
     dosfn dos_null_function         // 6B
     dosfn dos_extended_open_append  // 6C
     dosfn disk_services             // E0 (ARM DOS disk services, slot 6Dh)
+    dosfn dos_reserved_extension    // E1 (reserved)
+    dosfn dos_reserved_extension    // E2 (reserved)
+    dosfn mode_services             // E3 (ARM DOS MODE device settings)
+    dosfn print_services            // E4 (ARM DOS PRINT spooler)
+
+// Extension numbers not (yet) implemented: as an unknown function.
+dos_reserved_extension:
+    mov x0, #1
+    mov x1, #1
+    ret
 
 // Reserved CP/M-compatibility and network-only numbers: AL=0, no effect.
 dos_null_function:

@@ -1232,6 +1232,8 @@ selftest_saved_cwd: .skip 256
 .include "src/misc.S"
 .include "src/dispatch.S"
 .include "src/devices.S"
+.include "src/mode.S"
+.include "src/print.S"
 .include "src/share.S"
 .include "src/nls.S"
 .include "src/disk.S"

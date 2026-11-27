@@ -203,6 +203,7 @@ con_read_key:
     bl con_poll_key
     cbnz x0, 2f
     yield
+    bl print_spool_idle         // waiting for a key: PRINT may print
     b 1b
 2:
     unframe
