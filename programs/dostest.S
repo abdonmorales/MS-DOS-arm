@@ -57,6 +57,14 @@ efi_main:
     b.eq mode_wait
     cmp w0, #'c'
     b.eq mode_ctrlc
+    cmp w0, #'s'
+    b.eq mode_spin
+    cmp w0, #'m'
+    b.eq mode_mixed
+    cmp w0, #'l'
+    b.eq mode_loop
+    cmp w0, #'h'
+    b.eq mode_handler
 
     step 1                      // 59h after a failed open
     address x0, missing_name
@@ -839,6 +847,89 @@ mode_ctrlc:
     mov x0, #0
     dos 0x4c
 
+// Interrupt-driven Ctrl-C (src/irq.S): "spin" loops without DOS calls,
+// "mixed" alternates a tight loop with non-console calls, "loop" runs
+// "spin" as a child and checks termination type 1, and "handler" installs
+// a 23h handler that continues and checks that registers survive.
+mode_spin:
+    address x0, spin_message
+    dos 0x09
+1:
+    add x0, x0, #1
+    b 1b
+mode_mixed:
+    address x0, mixed_message
+    dos 0x09
+1:
+    mov x0, #0x10000
+2:
+    subs x0, x0, #1
+    b.ne 2b
+    dos 0x2c
+    b 1b
+mode_loop:
+    step 31
+    address x0, own_name
+    address x1, spin_arg
+    mov x2, #0
+    dos 0x4b
+    ok
+    dos 0x4d
+    expect x0, 0x0100
+    address x0, loop_message
+    dos 0x09
+    mov x0, #0
+    dos 0x4c
+mode_handler:
+    step 32
+    mov x0, #0x23
+    address x1, break_continue
+    dos 0x25
+    address x0, handler_message
+    dos 0x09
+    mov x20, #0x1234
+    mov x21, #0x5678
+    movz x22, #0xbeef, lsl #16
+    mov x23, #-7
+    mov x9, #0x4242
+    mov x17, #0x1717
+    fmov d16, #1.5
+    fmov d3, #-2.0
+    address x24, break_count
+1:
+    ldr x25, [x24]
+    add x9, x9, #0
+    cbz x25, 1b
+    expect x20, 0x1234
+    expect x21, 0x5678
+    expect x9, 0x4242
+    expect x17, 0x1717
+    movz x10, #0xbeef, lsl #16
+    cmp x22, x10
+    b.ne fail
+    cmn x23, #7
+    b.ne fail
+    fmov d0, #1.5
+    fcmp d16, d0
+    b.ne fail
+    fmov d0, #-2.0
+    fcmp d3, d0
+    b.ne fail
+    address x0, continued_message
+    dos 0x09
+    mov x0, #5
+    dos 0x4c
+break_continue:
+    adrp x9, break_count
+    add x9, x9, :lo12:break_count
+    ldr x10, [x9]
+    add x10, x10, #1
+    str x10, [x9]
+    mov x17, #0                 // clobbered registers must come back
+    fmov d3, #1.0
+    mov x0, #0                  // continue
+    ret
+
 fail:
     address x0, fail_message
     dos 0x09
@@ -959,8 +1050,15 @@ pass_message: .asciz "DOSTEST PASS\r\n$"
 fail_message: .asciz "DOSTEST FAIL $"
 wait_message: .asciz "WAIT>$"
 ctrlc_message: .asciz "\r\nCTRL-C OK\r\n$"
+spin_arg: .asciz "spin"
+spin_message: .asciz "SPIN>$"
+mixed_message: .asciz "MIXED>$"
+loop_message: .asciz "\r\nSPIN BREAK OK\r\n$"
+handler_message: .asciz "HANDLER>$"
+continued_message: .asciz "\r\nHANDLER CONTINUED\r\n$"
 
 .section .bss
 .balign 16
+break_count: .skip 16
 buffer: .skip 512
 fcb: .skip 64
