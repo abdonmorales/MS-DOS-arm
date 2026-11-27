@@ -183,6 +183,9 @@ plat_poll_key:
     adrp x1, platform_native
     ldr x1, [x1, :lo12:platform_native]
     cbz x1, 2f
+    adrp x1, irq_active         // interrupt mode: the receive ring
+    ldr x1, [x1, :lo12:irq_active]
+    cbnz x1, irq_poll_key
     ldv x1, plat_uart
     adrp x2, plat_uart_type
     ldr x2, [x2, :lo12:plat_uart_type]
@@ -231,6 +234,7 @@ plat_read_key:
 1:
     bl plat_poll_key
     cbnz x0, 2f
+    bl tick_idle
     yield
     b 1b
 2:
@@ -508,6 +512,7 @@ platform_go_native:
     // The firmware's virtio driver reset the device on exit; start ours.
     bl vio_init
     cbnz x0, plat_dead
+    bl irq_init                 // timer tick and console interrupts
     mov x0, #0
     leave
 5:
@@ -601,6 +606,7 @@ plat_find_acpi:
     add x0, x23, x25
     bl plat_ld64
     mov x26, x0
+    bl irq_acpi_table           // MADT and SPCR interrupts (src/irq.S)
     ldr w2, [x26]
     mov w3, #0x5053             // "SPCR"
     movk w3, #0x5243, lsl #16
@@ -1140,6 +1146,10 @@ plat_vectors:
 .endr
 
 plat_exception:
+    cmp x0, #5                  // IRQ (current EL, SP_ELx): src/irq.S
+    b.eq irq_entry
+    cmp x0, #9                  // IRQ from a lower EL
+    b.eq irq_entry
     stp x2, x3, [sp, #16]
     stp x29, x30, [sp, #32]
     mov x19, x0

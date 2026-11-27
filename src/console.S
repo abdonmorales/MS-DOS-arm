@@ -202,6 +202,7 @@ con_read_key:
 1:
     bl con_poll_key
     cbnz x0, 2f
+    bl tick_idle                // tick hooks: the INT 28h idle point
     yield
     b 1b
 2:

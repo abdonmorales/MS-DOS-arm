@@ -1216,6 +1216,7 @@ selftest_saved_cwd: .skip 256
 .include "src/fat.S"
 .include "src/disks.S"
 .include "src/platform.S"
+.include "src/irq.S"
 .include "src/sdhci.S"
 .include "src/api_test.S"
 .include "src/search.S"

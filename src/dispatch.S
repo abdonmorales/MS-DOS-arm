@@ -23,6 +23,10 @@ dos_call:
 dos_call_dispatch:
     stp x29, x30, [sp, #-16]!
     mov x29, sp
+    adrp x9, irq_kernel_depth   // a DOS call is in progress (src/irq.S)
+    ldr x10, [x9, :lo12:irq_kernel_depth]
+    add x10, x10, #1
+    str x10, [x9, :lo12:irq_kernel_depth]
     adrp x9, dos_break_flag
     ldr x9, [x9, :lo12:dos_break_flag]
     cbz x9, 1f
@@ -44,6 +48,10 @@ dos_call_dispatch:
     ldrsw x10, [x9, w8, uxtw #2]
     add x10, x9, x10
     blr x10
+    adrp x9, irq_kernel_depth
+    ldr x10, [x9, :lo12:irq_kernel_depth]
+    sub x10, x10, #1
+    str x10, [x9, :lo12:irq_kernel_depth]
     cmp x1, #1
     b.ne 2f
     adrp x9, dos_sda
