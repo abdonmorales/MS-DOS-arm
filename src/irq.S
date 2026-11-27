@@ -114,6 +114,7 @@ irq_dispatch:
     cmp x0, x2
     b.ne 2f
     bl irq_tick
+    bl irq_uart_rx
     b 4f
 2:
     ldv x2, irq_uart_id
@@ -354,10 +355,17 @@ irq_tick:
     isb
     ret
 
-// UART receive: drain the FIFO into the ring.
+// UART receive: drain the FIFO into the ring. The PL011's interrupt is
+// cleared first, so a key arriving during the drain raises it again (QEMU
+// raises it only when the FIFO goes from empty to one byte). Each tick
+// drains too, so a lost interrupt can only delay a key by one tick.
 irq_uart_rx:
     ldv x4, plat_uart
     ldv x5, plat_uart_type
+    cbnz x5, 1f
+    mov w0, #0x50               // clear RX and receive-timeout interrupts
+    str w0, [x4, #0x44]
+    dsb sy
 1:
     cbnz x5, 2f
     ldr w0, [x4, #0x18]         // PL011 UARTFR: RXFE
@@ -387,10 +395,6 @@ irq_uart_rx:
     stv x2, irq_break_pending, x3
     b 1b
 8:
-    cbnz x5, 9f
-    mov w0, #0x50               // clear RX and receive-timeout interrupts
-    str w0, [x4, #0x44]
-9:
     ret
 
 // Kernel side of the ring (plat_poll_key in interrupt mode). Returns
