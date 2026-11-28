@@ -1277,6 +1277,7 @@ selftest_saved_cwd: .skip 256
 .include "src/platform.S"
 .include "src/mmu.S"
 .include "src/sdhci.S"
+.include "src/vnet.S"
 .include "src/usb.S"
 .include "src/xhci.S"
 .include "src/dwc2.S"
