@@ -74,8 +74,15 @@ payloads: $(PAYLOADS)
 
 # The USB host stack on QEMU virt: xHCI, a keyboard driven through the QEMU
 # monitor, a USB disk read and written (checked with mtools), and a hub.
-usb-test: image
+# Then the Pi 3 DWC2 driver bare metal on QEMU raspi3b (behind QEMU's hub).
+usb-test: image $(BUILD)/usbtest.bin
 	$(PYTHON) tools/usb_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --log $(BUILD)/usb.log
+	$(PYTHON) tools/pi_usb_test.py $(BUILD)/usbtest.bin
+
+$(BUILD)/usbtest.bin: tests/pi/usbtest.S tests/pi/link.ld src/usb.S src/dwc2.S | $(BUILD)
+	$(AS) -march=armv8-a -o $(BUILD)/usbtest.o $<
+	$(LD) -T tests/pi/link.ld --no-warn-rwx-segments -o $(BUILD)/usbtest.elf $(BUILD)/usbtest.o
+	$(OBJCOPY) -O binary $(BUILD)/usbtest.elf $@
 
 # The Pi 3 SD card and UART drivers, bare metal on QEMU raspi3b.
 pi-test: $(BUILD)/sdtest.bin $(BUILD)/msdos-arm64.img

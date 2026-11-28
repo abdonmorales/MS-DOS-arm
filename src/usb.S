@@ -248,7 +248,7 @@ usb_core_init:
     bl usb_dma_alloc
     cbz x0, 9f
     stv x0, usb_ctrl_buf, x9
-    mov x0, #4096               // CBW at 0, CSW at 64, keyboard report at 128
+    mov x0, #4096               // CBW at 0, CSW at 1024, keyboard report at 2048 (DWC2 reads whole packets)
     mov x1, #4096
     bl usb_dma_alloc
     cbz x0, 9f
@@ -797,7 +797,7 @@ usb_poll_key:
     mov x2, #1
     stv x2, usb_busy, x3
     ldv x20, usb_small_buf
-    add x20, x20, #128
+    add x20, x20, #2048
     mov x0, x19
     ldr x1, [x19, #USBD_EP_INTR]
     mov x2, x20
@@ -1232,12 +1232,12 @@ usb_msc_command:
     // Status stage, retried once after a stall.
     mov x25, #2
 4:
-    add x0, x24, #64
-    mov x1, #64
+    add x0, x24, #1024
+    mov x1, #512
     bl usb_clean
     mov x0, x23
     ldr x1, [x23, #USBD_EP_BIN]
-    add x2, x24, #64
+    add x2, x24, #1024
     mov x3, #13
     address x9, usb_hc
     ldr x9, [x9, #HC_BULK]
@@ -1254,19 +1254,19 @@ usb_msc_command:
 5:
     cmp x1, #13
     b.ne 97f
-    add x0, x24, #64
+    add x0, x24, #1024
     mov x1, #13
     bl usb_inval
-    ldr w2, [x24, #64]
+    ldr w2, [x24, #1024]
     movz w3, #0x5355            // "USBS"
     movk w3, #0x5342, lsl #16
     cmp w2, w3
     b.ne 97f
-    ldr w2, [x24, #68]
+    ldr w2, [x24, #1028]
     ldr w3, [x24, #4]
     cmp w2, w3
     b.ne 97f
-    ldrb w2, [x24, #76]
+    ldrb w2, [x24, #1036]
     cbz w2, 6f
     cmp w2, #1
     b.ne 97f
