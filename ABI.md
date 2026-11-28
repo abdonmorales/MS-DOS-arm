@@ -204,11 +204,14 @@ restart. `x1` is the port counted from 0, `x2` the record.
 | 4, 5 | `x2` 32-byte record | Get / set CON: u16 columns, u16 lines, u16 rate, u16 delay, u16 prepared code page count (≤ 4), u16 code pages[4] |
 
 Baud rates are 110, 150, 300, 600, 1200, 2400, 4800, 9600, 19200, 38400,
-57600 and 115200. Setting COM1 (the console UART) in native mode on a PL011
-programs IBRD/FBRD/LCR_H (UARTCLK 24 MHz on QEMU `virt`, 48 MHz on the Pi
-3); elsewhere it is recorded. COM2–COM4 have no hardware. LPT1 is PRN: when
-it is rerouted to COM1 PRN output goes to the console UART ahead of any PRN
-driver; rerouted to COM2–COM4 it is not taken (a write returns 0 bytes).
+57600 and 115200. Setting COM1 (the console UART) in native mode programs
+IBRD/FBRD/LCR_H (with interrupts masked) only on a PL011 whose UARTCLK is
+known: 24 MHz on QEMU `virt` (ACPI OEM ID QEMU's), 48 MHz for the Pi 3's
+PL011 at 3F201000h; elsewhere the setting is only recorded, and flag 2
+tells which. COM2–COM4 have no hardware. LPT1 is PRN: when it is rerouted
+to COM1 PRN output goes straight to the serial UART (not the screen or a
+CON driver) ahead of any PRN driver; rerouted to COM2–COM4 it is not taken
+(a write returns 0 bytes).
 Errors: 1 bad subfunction, 87 a value outside these sets.
 
 ### PRINT spooler (E4h, ARM DOS extension)
@@ -227,13 +230,16 @@ entry 0 is the file being printed.
 | 5 | `x1` index, `x2` 64-byte buffer | The queued path (error 18 past the end) |
 
 Engine contract for kernel code: `print_spool_poll` (global, no arguments,
-AAPCS64 callee-saved registers kept) sends at most 64 bytes from the
-spooler's buffer to the list device and returns; it never touches the file
-system, has its own reentrancy guard and returns at once when idle, so a
-timer interrupt may call it every tick (in firmware mode it only works from
-an idle point). `print_spool_idle` (global, clobbers `x0`–`x18`) opens,
-reads (`/B`-sized chunks) and closes queued files, then polls; the console
-input wait loop and the entry of every `dos_call` call it. Tabs expand to 8
+AAPCS64 callee-saved registers kept) is for the timer tick: it sends at
+most 64 buffered bytes and returns; it never touches the file system, has
+its own reentrancy guard and returns at once when idle. From the tick it
+only writes the UART registers itself, never waiting for FIFO room, and
+only when the list device is PRN rerouted to COM1 in native mode; for any
+other list device (PRINTER.SYS or another driver, CON, AUX, ...) it leaves
+the work to the next idle point. `print_spool_idle` (global, clobbers
+`x0`–`x18`) opens, reads (`/B`-sized chunks) and closes queued files, then
+sends a chunk through the device's normal write path; the console input
+wait loop and the entry of every `dos_call` call it. Tabs expand to 8
 columns, ^Z ends a file, a form feed follows each file; a refused byte holds
 printing at that byte and sets the error flag.
 
