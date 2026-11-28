@@ -611,6 +611,8 @@ def main():
                 command('el', b'code:5')
                 command('break off')
                 command('del EL.BAT')
+            # Tick hooks: TICKDRV.SYS counts its hook's calls.
+            command('type TICKS', b'TICKS OK' if args.mode == 'native' else b'NO TICKS')
             # ARM BASIC: Break in a one-line GOTO loop and a FOR loop.
             command('basic', b'Ok', prompt=b'Ok\r\n')
             command('10 GOTO 10', prompt=b'GOTO 10')
