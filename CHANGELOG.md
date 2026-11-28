@@ -8,6 +8,10 @@ All notable changes to ARM DOS are recorded here. The format follows
 
 ### Added
 
+- MODE (serial ports, printer rerouting `LPTn=COMm`, console geometry,
+  code pages, `/STATUS`; the PL011 baud rate and line control are
+  programmed in native mode) and PRINT with a background spooler in the
+  kernel (`src/print.S`), through the new kernel extensions E3h and E4h.
 - Continuous integration on every push and pull request, a nightly
   validate and fuzz run, and a tag-triggered Release workflow that builds
   the images, the live ISO, the ROM builds and `SHA256SUMS`.
