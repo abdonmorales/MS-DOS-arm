@@ -210,7 +210,7 @@ storage) register theirs with `disk_register`, a kernel-internal call:
 | `x1` | Sector count |
 | `x2` | Context, passed back to `rw` in `x4` |
 | `x3` | Sector size: 0 (512), or 512–4096, a power of two |
-| `x4` | Flags: bit 1 removable (reported by E0h subfunction 1); bit 0 is the boot disk's |
+| `x4` | Flags: bit 1 removable (reported by E0h subfunction 1); bit 0 (the boot disk) is cleared: only the kernel's own boot-disk registration sets it |
 
 It returns `x0` = the disk number with `x1=0`, or `x1=1` with `x0` 4 (table
 full, 8 disks) or 87 (bad argument). Before returning it scans the disk and
@@ -228,7 +228,10 @@ disk whose sector 0 is a FAT boot record is mounted whole. A partition is
 mounted only when it lies on the disk and starts with a FAT boot record; on
 the boot disk the boot volume itself is skipped. Every field is checked
 against the disk size; an EBR chain must move forward and stops after 16
-links; at most 128 GPT entries are read (CRCs are not checked).
+links; at most 128 GPT entries are read (CRCs are not checked). No part of
+the boot volume's range is mounted again. The scan stops mounting when
+fewer than 4 of the 16 FAT volume slots would be left, so INSTALL (E0h
+subfunction 4) and later attaches always find one.
 
 Drive letters: A: is the boot volume. Fixed-disk volumes take the first free
 letter from C: upward, at boot before `CONFIG.SYS`: the boot disk's other
@@ -236,7 +239,14 @@ partitions, then each further disk in PCI order, partitions in table order.
 B: stays free for the first `CONFIG.SYS` block driver (DOS kept it for the
 second floppy); RAMDRIVE and VDISK then take the letters left after the
 disks. As for block drivers, letters go past LASTDRIVE when needed. Up to
-16 ranges and 16 FAT volumes in all. Each mounted volume is reported at
+16 ranges and 16 FAT volumes in all.
+
+Limits: virtio-blk disks are driven in 512-byte sectors; a virtio disk with
+4 KiB logical blocks is not supported. A virtio disk whose request times out
+is marked failed and every later request to it returns a device error. A ROM
+boot (A: in ROM) and the Pi's SD card register no disks, so no further disks
+are scanned there, even on boards with PCI. E0h writes drop the FAT sector
+cache (it is write-through), so no stale sector survives a raw write. Each mounted volume is reported at
 boot as `Drive C: is disk 1, partition 2` (disk 0 is the boot disk; logical
 drives count from 5, GPT entries from 1).
 

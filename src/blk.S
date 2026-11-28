@@ -10,8 +10,8 @@
 // disk_register:
 //   x0 = rw function, x1 = sector count, x2 = context (passed back to rw),
 //   x3 = sector size (0 = 512; 512-4096, a power of two), x4 = flags
-//   (bit 1 removable, reported by E0h subfunction 1; bit 0 is reserved for
-//   the boot disk). Returns x0 = the disk number, x1 = 0; or x1 = 1 with
+//   (bit 1 removable, reported by E0h subfunction 1; bit 0 marks the boot
+//   disk and is cleared here: only blk_init sets it, via blk_register). Returns x0 = the disk number, x1 = 0; or x1 = 1 with
 //   x0 = 4 (table full, 8 disks) or 87 (bad argument). Before returning it
 //   scans the disk and mounts its FAT volumes (rules below).
 //   The rw function is called as
@@ -49,6 +49,8 @@
 .equ BLK_PARTS, 16              // mounted ranges (FAT_VOLS bounds them too)
 .equ BLK_BOUNCE_SIZE, 65536
 .equ BLK_VIO_MAX, 7
+.equ BLK_VOL_RESERVE, 4         // FAT volume slots the boot scan leaves free
+.equ VB_FAILED, -1              // VB_SEEN after a timeout: the device is dead
 .equ VB_COMMON, 0
 .equ VB_NOTIFY, 8               // queue 0's notify address
 .equ VB_QUEUE, 16
@@ -65,8 +67,19 @@ blk_init:
     enter
     ldv x9, platform_native
     cbz x9, 9f
-    ldv x9, plat_disk_kind      // the Pi's SD card: no size known, A: only
+    ldv x9, plat_disk_kind      // the Pi's SD card (no size known) or a
+                                // ROM boot (A: in ROM): no disk scan at all
     cbnz x9, 9f
+    address x10, fat_boot_copy  // A:'s size, from its boot record (A: is
+    ldrb w9, [x10, #19]         // the live volume here)
+    ldrb w11, [x10, #20]
+    orr w9, w9, w11, lsl #8
+    cbnz w9, 2f
+    ldr w9, [x10, #32]
+2:
+    cmp x9, #1
+    csinc x9, x9, xzr, hs       // at least its first sector
+    stv x9, blk_boot_len, x10
     address x19, blk_vio_boot
     ldv x0, vio_pci
     mov x1, x19
@@ -80,7 +93,7 @@ blk_init:
     mov x2, #0
     mov x3, #512
     mov x4, #BLKF_BOOT
-    bl disk_register
+    bl blk_register
 1:
     bl blk_virtio_scan
 9:
@@ -94,6 +107,8 @@ blk_boot_rw:
 
 .global disk_register
 disk_register:
+    bic x4, x4, #BLKF_BOOT      // only blk_init registers the boot disk
+blk_register:
     enter
     mov x19, x0
     mov x20, x1
@@ -653,14 +668,21 @@ blk_try:
     b.hi 9f
     ldv x9, blk_cur_flags
     tbz x9, #0, 1f
-    cbz x19, 9f                 // the boot disk: never A:'s range again
-    ldv x10, vio_part_lba
-    cmp x10, x19
-    b.lo 1f
-    add x11, x19, x20
-    cmp x10, x11
+    cbz x19, 9f                 // the boot disk: sector 0, and never any
+    ldv x10, vio_part_lba       // part of A:'s range [lba, lba + sectors)
+    ldv x11, blk_boot_len
+    add x11, x10, x11
+    cmp x19, x11                // overlap: start < A: end and A: start < end
+    b.hs 1f
+    add x12, x19, x20
+    cmp x10, x12
     b.lo 9f
 1:
+    // Leave BLK_VOL_RESERVE volume slots for INSTALL and later attaches.
+    ldv x9, fat_vol_count
+    add x9, x9, #BLK_VOL_RESERVE
+    cmp x9, #FAT_VOLS
+    b.hi 9f
     mov x0, x19
     address x1, blk_sector
     bl blk_read
@@ -852,7 +874,18 @@ blk_services:
     address x3, blk_bounce
     mov x4, x25
     bl blk_rw
-    cbnz x0, 81f
+    mov x9, x0
+    cbz x25, 61f                // a raw write: no cached sector may stay
+    address x10, fat_cache_lba  // stale (the cache is write-through, so
+    mov x11, #0                 // dropping it loses nothing)
+    mov x12, #-1
+60:
+    str x12, [x10, x11, lsl #3]
+    add x11, x11, #1
+    cmp x11, #FAT_SLOTS
+    b.lo 60b
+61:
+    cbnz x9, 81f
     cbnz x25, 7f
     address x0, blk_bounce
     mov x1, x22
@@ -1109,6 +1142,9 @@ vblk_init:
 // buffer, w3 = 1 to write, x4 = device record. Leaf.
 vblk_rw:
     mov x10, x4
+    ldr x6, [x10, #VB_SEEN]
+    cmn x6, #1                  // VB_FAILED: timed out before, stay failed
+    b.eq 5f
     ldr x9, [x10, #VB_QUEUE]
     str w3, [x9, #1024]         // type: 0 in, 1 out
     str wzr, [x9, #1028]
@@ -1158,7 +1194,7 @@ vblk_rw:
     cmp w8, w6, uxth
     b.ne 3f
     subs x7, x7, #1
-    b.eq 4f
+    b.eq 41f
     yield
     b 2b
 3:
@@ -1171,6 +1207,14 @@ vblk_rw:
     mov x0, #0
     ret
 4:
+    mov x0, #1
+    ret
+5:
+    mov x0, #1
+    ret
+41:
+    mov x6, #VB_FAILED          // the request may still be in flight: never
+    str x6, [x10, #VB_SEEN]     // reuse the queue
     mov x0, #1
     ret
 
@@ -1208,5 +1252,6 @@ blk_cur_disk: .skip 8
 blk_cur_blocks: .skip 8
 blk_cur_bsize: .skip 8
 blk_cur_flags: .skip 8
+blk_boot_len: .skip 8
 blk_msg: .skip 64
 .section .text
