@@ -644,8 +644,9 @@ def main():
             # fixtures/PRT.TXT holds a tab: PRINT expands it to 8 columns.
             mark = len(output)
             command('print /d:prn /q:5 /b:1024 PRT.TXT', b'Resident part of PRINT installed')
-            if b'spool-tab:      end\r\n\x0c' not in output[mark:]:
-                until(b'spool-tab:      end\r\n\x0c')
+            # The form feed after the file shows as '?' on the UEFI console.
+            if b'spool-tab:      end\r\n' not in output[mark:]:
+                until(b'spool-tab:      end\r\n')
             if b'spool-line-one\r\n' not in output[mark:]:
                 raise RuntimeError('PRINT did not print the file')
             checks += 1
