@@ -457,21 +457,22 @@ irq_run_hooks:
     stp q2, q3, [sp, #32]
     stp q4, q5, [sp, #64]
     stp q6, q7, [sp, #96]
-    stp q16, q17, [sp, #128]
-    stp q18, q19, [sp, #160]
-    stp q20, q21, [sp, #192]
-    stp q22, q23, [sp, #224]
-    stp q24, q25, [sp, #256]
-    stp q26, q27, [sp, #288]
-    stp q28, q29, [sp, #320]
-    stp q30, q31, [sp, #352]
-    stp d8, d9, [sp, #384]
-    stp d10, d11, [sp, #400]
-    stp d12, d13, [sp, #416]
-    stp d14, d15, [sp, #432]
+    stp q8, q9, [sp, #128]
+    stp q10, q11, [sp, #160]
+    stp q12, q13, [sp, #192]
+    stp q14, q15, [sp, #224]
+    stp q16, q17, [sp, #256]
+    stp q18, q19, [sp, #288]
+    stp q20, q21, [sp, #320]
+    stp q22, q23, [sp, #352]
+    stp q24, q25, [sp, #384]
+    stp q26, q27, [sp, #416]
+    stp q28, q29, [sp, #448]
+    stp q30, q31, [sp, #480]
     mrs x0, fpsr
     mrs x1, fpcr
-    stp x0, x1, [sp, #448]
+    add x2, sp, #512
+    stp x0, x1, [x2]
     mov x19, #0
 1:
     address x2, irq_hooks
@@ -492,25 +493,26 @@ irq_run_hooks:
     ldv x0, irq_ticks
     blr x9
 3:
-    ldp x0, x1, [sp, #448]
+    add x2, sp, #512
+    ldp x0, x1, [x2]
     msr fpsr, x0
     msr fpcr, x1
     ldp q0, q1, [sp, #0]
     ldp q2, q3, [sp, #32]
     ldp q4, q5, [sp, #64]
     ldp q6, q7, [sp, #96]
-    ldp q16, q17, [sp, #128]
-    ldp q18, q19, [sp, #160]
-    ldp q20, q21, [sp, #192]
-    ldp q22, q23, [sp, #224]
-    ldp q24, q25, [sp, #256]
-    ldp q26, q27, [sp, #288]
-    ldp q28, q29, [sp, #320]
-    ldp q30, q31, [sp, #352]
-    ldp d8, d9, [sp, #384]
-    ldp d10, d11, [sp, #400]
-    ldp d12, d13, [sp, #416]
-    ldp d14, d15, [sp, #432]
+    ldp q8, q9, [sp, #128]
+    ldp q10, q11, [sp, #160]
+    ldp q12, q13, [sp, #192]
+    ldp q14, q15, [sp, #224]
+    ldp q16, q17, [sp, #256]
+    ldp q18, q19, [sp, #288]
+    ldp q20, q21, [sp, #320]
+    ldp q22, q23, [sp, #352]
+    ldp q24, q25, [sp, #384]
+    ldp q26, q27, [sp, #416]
+    ldp q28, q29, [sp, #448]
+    ldp q30, q31, [sp, #480]
     add sp, sp, #528
     adrp x9, irq_kernel_depth
     ldr x10, [x9, :lo12:irq_kernel_depth]
@@ -556,17 +558,22 @@ irq_acpi_table:
     stv x2, irq_gic_version, x3
     b 8f
 2:
-    cmp w13, #0x0b              // GICC: the first one is the boot CPU
+    cmp w13, #0x0b              // GICC: only the first (the boot CPU)
     b.ne 3f
-    ldv x2, irq_gicc
+    ldv x2, irq_gicc_seen
     cbnz x2, 8f
+    mov x2, #1
+    stv x2, irq_gicc_seen, x3
     add x0, x12, #32
     bl plat_ld64
     stv x0, irq_gicc, x2
     cmp w14, #68
     b.lo 8f
+    ldv x2, irq_gicr            // a GICR structure takes precedence
+    cbnz x2, 8f
     add x0, x12, #60
     bl plat_ld64
+    cbz x0, 8f
     stv x0, irq_gicr, x2
     b 8f
 3:
@@ -618,6 +625,19 @@ irq_init:
     stv x20, irq_uart_id, x2
     mov x0, #IRQ_TIMER_PPI
     stv x0, irq_timer_id, x2
+    // Whatever firmware left enabled stays off: every SPI and PPI.
+    ldr w0, [x19, #4]           // GICD_TYPER.ITLinesNumber
+    and w0, w0, #0x1f
+    mov w1, #-1
+    add x2, x19, #0x180         // GICD_ICENABLER
+    mov x3, #1
+1:
+    cmp x3, x0
+    b.hi 2f
+    str w1, [x2, x3, lsl #2]
+    add x3, x3, #1
+    b 1b
+2:
     ldv x0, irq_gic_version
     cmp x0, #3
     b.hs 20f
@@ -630,6 +650,8 @@ irq_init:
     cbz x21, 9f
     mov x0, #IRQ_GICV2
     stv x0, irq_kind, x2
+    mov w0, #0xffff0000         // banked PPIs off
+    str w0, [x19, #0x180]
     ldr w0, [x19]               // GICD_CTLR: enable forwarding
     orr w0, w0, #1
     str w0, [x19]
@@ -657,10 +679,17 @@ irq_init:
     cbz x21, 9f
     mov x0, #IRQ_GICV3
     stv x0, irq_kind, x2
-    ldr w0, [x19]               // GICD_CTLR: ARE + Group 1
+    ldr w0, [x19]               // GICD_CTLR: groups off, then ARE,
+    bic w0, w0, #7              // then Group 1 (ARE may change only
+    str w0, [x19]               // while the groups are disabled)
+    bl irq_gicd_wait
+    ldr w0, [x19]
     orr w0, w0, #0x10
-    orr w0, w0, #0x2
     str w0, [x19]
+    bl irq_gicd_wait
+    ldr w0, [x19]
+    orr w0, w0, #0x3            // Group 1 (bit 1, or bit 0 in the
+    str w0, [x19]               // non-secure view of a secure GIC)
     bl irq_gicd_wait
     mrs x22, mpidr_el1
     and x23, x22, #0xffffff     // Aff2.Aff1.Aff0
@@ -690,6 +719,8 @@ irq_init:
     ldr w0, [x21, #0x14]
     tbnz w0, #2, 24b
     add x2, x21, #0x10000       // SGI/PPI frame: the timer
+    mov w0, #0xffff0000         // other PPIs off
+    str w0, [x2, #0x180]        // GICR_ICENABLER0
     ldr w0, [x2, #0x80]
     orr w0, w0, #(1 << IRQ_TIMER_PPI)
     str w0, [x2, #0x80]         // GICR_IGROUPR0: group 1
@@ -805,6 +836,7 @@ irq_gicd: .skip 8
 irq_gicc: .skip 8               // GICv2 CPU interface
 irq_gicr: .skip 8               // GICv3 redistributors
 irq_gic_version: .skip 8
+irq_gicc_seen: .skip 8
 irq_spcr_gsiv: .skip 8
 irq_timer_id: .skip 8
 irq_uart_id: .skip 8

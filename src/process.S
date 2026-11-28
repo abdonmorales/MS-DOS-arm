@@ -381,6 +381,8 @@ dos_exec:
     mov x24, x0
     address x0, irq_kernel_depth    // however the child ended (x21 comes
     str x21, [x0]                   // back from the proc_call context)
+    address x0, irq_hook_busy   // a hook the child's end cut short
+    str xzr, [x0]
     address x0, irq_active      // a CPU exception or a break from an
     ldr x0, [x0]                // interrupt unwinds with IRQs masked
     cbz x0, 10f

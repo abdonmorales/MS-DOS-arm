@@ -298,6 +298,7 @@ plat_clear_screen:
 
 // Power off (native) or return status to firmware (caller's job otherwise).
 plat_shutdown:
+    msr daifset, #2             // no interrupts into the firmware's reset
     address x0, system_table
     ldr x0, [x0]
     ldr x0, [x0, #88]           // RuntimeServices stay callable after exit

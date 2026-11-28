@@ -567,6 +567,9 @@ dos_dbcs:
 // Ctrl-C (CTRLC.ASM). Called when ^C is read or seen while polling.
 ctrl_c_poll:
     frame
+    adrp x0, irq_hook_busy      // not from tick hooks (src/irq.S): ^C
+    ldr x0, [x0, :lo12:irq_hook_busy]   // belongs to the program
+    cbnz x0, 1f
     bl poll_key
     cmp x0, #3
     b.ne 1f
