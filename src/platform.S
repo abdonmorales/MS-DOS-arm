@@ -3,8 +3,7 @@
 // console UART (ACPI SPCR) and the boot disk on virtio-blk (ACPI MCFG + PCI
 // ECAM), it reserves its memory, calls ExitBootServices and from then on owns
 // the machine: its own exception vectors, PL011 console (interrupt driven,
-// src/irq.S), virtio-blk
-// driver, memory arena and program loader. On boards without those drivers it
+// src/irq.S), virtio-blk driver, memory arena and program loader. On boards without those drivers it
 // stays in firmware mode and uses UEFI services instead.
 
 .equ PLAT_ARENA_BYTES, 0x2000000        // 32 MiB DOS memory arena
