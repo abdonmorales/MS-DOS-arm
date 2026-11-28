@@ -686,6 +686,7 @@ sd_dma_setup:
     str xzr, [x9]
     str xzr, [x9, #(sd_ra_count - sd_dma_area)]
     mov x19, #SD_PIO
+    cbz x0, 9f
     mov x5, #SD_AREA_MIN
     cmp x1, x5
     b.lo 9f
