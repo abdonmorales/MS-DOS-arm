@@ -183,34 +183,55 @@ mode_bad_function:
     mov x1, #1
     ret
 
-// Returns x0 = 1 when COM1 is a PL011 this kernel drives (native mode).
+// Returns x0 = 1 when COM1 is a PL011 this kernel drives (native mode)
+// and whose UARTCLK is known (mode_com1_clock).
 mode_com1_programmable:
+    frame
+    bl mode_com1_clock
+    cmp x0, #0
+    cset x0, ne
+    unframe
+
+// Returns x0 = the console PL011's UARTCLK, or 0 when it is unknown (then
+// a setting is only recorded): 24 MHz on QEMU virt (ACPI OEM ID QEMU's),
+// 48 MHz for the Pi 3's PL011 at 3F201000h (the firmware's clock).
+mode_com1_clock:
     adrp x0, platform_native
     ldr x0, [x0, :lo12:platform_native]
-    cbz x0, 1f
+    cbz x0, 9f
     adrp x0, plat_uart_type
     ldr x0, [x0, :lo12:plat_uart_type]
-    cmp x0, #0
-    cset x0, eq
+    cbnz x0, 8f
+    adrp x0, plat_qemu_virt
+    ldr x0, [x0, :lo12:plat_qemu_virt]
+    cbz x0, 1f
+    ldr x0, =24000000
+    ret
 1:
+    adrp x0, plat_uart
+    ldr x0, [x0, :lo12:plat_uart]
+    ldr x1, =0x3f201000
+    cmp x0, x1
+    b.ne 8f
+    ldr x0, =48000000
+    ret
+8:
+    mov x0, #0
+9:
     ret
 
 // x0 = COM1 record: programs the PL011 (PrimeCell UART TRM, 3.3.6: wait
 // until idle, disable, write IBRD/FBRD, then LCR_H to latch them, restore
-// CR). UARTCLK is 24 MHz on QEMU virt and 48 MHz on the Pi 3.
+// CR), with interrupts masked so that nothing writes to the UART while it
+// is off. Waits are bounded.
 mode_program_com1:
     frame
     stp x19, x20, [sp, #-16]!
     mov x19, x0
-    bl mode_com1_programmable
+    bl mode_com1_clock
     cbz x0, 9f
+    mov x10, x0
     ldv x20, plat_uart
-    adrp x9, plat_disk_kind
-    ldr x9, [x9, :lo12:plat_disk_kind]
-    ldr x10, =24000000
-    ldr x11, =48000000
-    cmp x9, #0
-    csel x10, x10, x11, eq
     ldr w11, [x19]              // divisor * 64 = UARTCLK * 4 / baud, rounded
     lsl x10, x10, #2
     add x10, x10, x11, lsr #1
@@ -244,9 +265,15 @@ mode_program_com1:
     b.ne 5f
     orr x14, x14, #0x80
     orr x14, x14, #0x06         // PEN | EPS | SPS: parity bit 0
+    mrs x16, daif
+    msr daifset, #0xf
+    mov x17, #0x100000
 5:
     ldr w9, [x20, #PL011_FR]
-    tbnz w9, #3, 5b             // BUSY: let the last byte leave
+    tbz w9, #3, 6f              // BUSY: let the last byte leave
+    subs x17, x17, #1
+    b.ne 5b
+6:
     ldr w15, [x20, #PL011_CR]
     bic w9, w15, #1
     str w9, [x20, #PL011_CR]    // UARTEN off
@@ -254,15 +281,17 @@ mode_program_com1:
     str w13, [x20, #PL011_FBRD]
     str w14, [x20, #PL011_LCR_H]
     str w15, [x20, #PL011_CR]
+    msr daif, x16
 9:
     ldp x19, x20, [sp], #16
     unframe
 .ltorg
 
 // x0 = bytes, x1 = count: PRN (LPT1) output. LPT1=COM1 sends it to the
-// console UART, LPT1=COM2-4 has no port (returns 0 written); otherwise a
+// serial line itself (uart_raw_putc in native mode, never the screen or a
+// CON driver), LPT1=COM2-4 has no port (returns 0 written); otherwise a
 // PRN driver (PRINTER.SYS) takes it, or it is discarded. Returns x0 =
-// bytes written. Uses x0-x18 only; safe to call from print_spool_poll.
+// bytes written.
 prn_write:
     address x9, mode_lpt_table
     ldrb w9, [x9]
@@ -279,11 +308,20 @@ prn_write:
     cmp x21, x20
     b.hs 11f
     ldrb w0, [x19, x21]
-    bl plat_putc
+    adrp x9, platform_native
+    ldr x9, [x9, :lo12:platform_native]
+    cbz x9, 12f
+    mov x1, #0x100000
+    bl uart_raw_putc
+    cbnz x0, 11f                // the line is stuck: report what went out
+    b 13f
+12:
+    bl plat_putc                // firmware mode: UEFI's serial console
+13:
     add x21, x21, #1
     b 1b
 11:
-    mov x0, x20
+    mov x0, x21
     ldp x21, x22, [sp], #16
     ldp x19, x20, [sp], #16
     unframe
@@ -298,6 +336,59 @@ prn_write:
 4:
     mov x0, x1                  // no printer: discarded
     ret
+
+// w0 = byte, x1 = how many times to look for room (at least 1): the console
+// UART directly (native mode only; PL011 or 16550-style, as plat_putc_uart).
+// Returns x0 = 0 sent, 1 no room. Uses x0-x5 only, so a timer tick may use
+// it with x1 = 1.
+uart_raw_putc:
+    adrp x2, plat_uart
+    ldr x2, [x2, :lo12:plat_uart]
+    adrp x3, plat_uart_type
+    ldr x3, [x3, :lo12:plat_uart_type]
+    cbnz x3, 3f
+1:
+    ldr w4, [x2, #0x18]         // UARTFR
+    tbz w4, #5, 2f              // TXFF
+    subs x1, x1, #1
+    b.ne 1b
+    mov x0, #1
+    ret
+2:
+    and w0, w0, #0xff
+    str w0, [x2]
+    mov x0, #0
+    ret
+3:
+    mov x5, #0x14               // LSR: 32-bit registers (types 1, 3)
+    cmp x3, #2
+    b.ne 4f
+    mov x5, #5                  // 8-bit registers, stride 1
+4:
+    cmp x3, #1
+    b.ne 41f
+    ldr w4, [x2, x5]            // 32-bit register file
+    b 42f
+41:
+    ldrb w4, [x2, x5]
+42:
+    tbnz w4, #5, 5f             // THRE
+    subs x1, x1, #1
+    b.ne 4b
+    mov x0, #1
+    ret
+5:
+    cmp x3, #2
+    b.hs 6f
+    and w0, w0, #0xff
+    str w0, [x2]
+    mov x0, #0
+    ret
+6:
+    strb w0, [x2]
+    mov x0, #0
+    ret
+.ltorg
 
 .section .rodata
 .balign 4
