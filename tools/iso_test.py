@@ -140,8 +140,8 @@ def main():
             s.command('', b'nothing was written')
             s.send('INSTALL', b'ENTER to cancel)? ')
             s.send('2', b'(Y/N)?')
-            # Wait for the message and the prompt together: when both arrive in
-            # one read, a separate until(prompt) would wait for a second prompt.
+            # Wait for the prompt in the same read: it often arrives in the
+            # same chunk as the message, and a later until() would miss it.
             s.send('n', b'nothing was written\nA:\\>', enter=False)
             text = s.command('INSTALL 2 /Y', b'ARM DOS is installed on disk 2', timeout=300)
             letter = re.search(rb'\(drive ([C-Z]):', text).group(1)
