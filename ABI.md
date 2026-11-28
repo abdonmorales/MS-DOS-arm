@@ -32,7 +32,8 @@ descriptor's service pointer with `blr` and returns from its entry point.
   (drivers, freed blocks) and devices are inaccessible.
 - Every pointer argument is checked before the call runs (ASCIIZ strings up
   to the kernel's limit, buffers with their length, FCBs, DTAs, IOCTL
-  buffers). A pointer the program could not use itself ends the program
+  buffers, `E0h` sector buffers, `E1h` frame buffers up to one 1514-byte
+  frame; `E2h` takes none). A pointer the program could not use itself ends the program
   with `Protection fault: invalid pointer passed to DOS function NNh`
   (termination type 2).
 - Results that pointed into the kernel are copies in the process block:

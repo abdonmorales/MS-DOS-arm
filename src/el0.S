@@ -26,10 +26,10 @@
 .section .text
 
 // SVC or fault from EL0 (vector 8). The vector entry saved x0/x1 at [sp]
-// after reserving 64 bytes; rebuild one full frame.
+// after reserving PLAT_VECTOR_FRAME bytes; rebuild one full frame.
 el0_sync:
     ldp x0, x1, [sp]
-    add sp, sp, #64
+    add sp, sp, #PLAT_VECTOR_FRAME
     sub sp, sp, #EL0_FRAME
     stp x0, x1, [sp]
     stp x2, x3, [sp, #16]
@@ -51,6 +51,14 @@ el0_sync:
     mrs x9, elr_el1
     mrs x10, spsr_el1
     stp x9, x10, [sp, #256]
+    // Every exception from EL0 must find the kernel stack where proc_call
+    // left it when it entered the program: a leak per SVC would otherwise
+    // grow the stack over whatever lies below it, silently.
+    ldv x9, el0_ctx
+    ldr x9, [x9, #96]
+    add x10, sp, #EL0_FRAME
+    cmp x9, x10
+    b.ne el0_stack_broken
     mrs x9, esr_el1
     ubfx x10, x9, #26, #6
     cmp x10, #0x15              // SVC from AArch64
@@ -61,7 +69,7 @@ el0_sync:
     b.eq el0_return
 el0_fault:
     // A CPU exception: report it and end the program, as at EL1.
-    sub sp, sp, #64             // plat_exception stores into [sp, #16..47]
+    // The frame already holds x0-x30 where plat_exception keeps them.
     mov x0, #8
     b plat_exception_fault
 
@@ -222,6 +230,13 @@ el0_resume:
     add sp, sp, #EL0_FRAME
     eret
 
+el0_stack_broken:                 // a kernel bug: stop before it spreads
+    address x0, el0_stack_message
+    bl puts
+1:
+    wfi
+    b 1b
+
 el0_bad_pointer:
     address x0, newline
     bl puts
@@ -360,6 +375,7 @@ user_return:
 
 .section .rodata
 el0_pointer_message: .asciz "Protection fault: invalid pointer passed to DOS function "
+el0_stack_message: .asciz "\r\nKernel error: stack imbalance on entry from a protected program. System halted.\r\n"
 el0_pointer_tail: .asciz "h\r\n"
 
 .section .bss

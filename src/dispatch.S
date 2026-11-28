@@ -61,9 +61,16 @@ dos_call_table:
 dos_call_el0:
     cmp w8, #DOS_MAX_FUNCTION
     b.ls 1f
+    cmp w8, #ARMDOS_SCREEN_FUNCTION
+    b.eq fbcon_dos_info         // no pointers, no kernel addresses returned
+    cmp w8, #ARMDOS_NET_FUNCTION
+    mov w9, #(DOS_MAX_FUNCTION + 2)
+    b.eq 2f
     cmp w8, #ARMDOS_DISK_FUNCTION
     b.ne dos_call_invalid
-    mov w8, #(DOS_MAX_FUNCTION + 1)
+    mov w9, #(DOS_MAX_FUNCTION + 1)
+2:
+    mov w8, w9
 1:
     stp x29, x30, [sp, #-16]!
     mov x29, sp

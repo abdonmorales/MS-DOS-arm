@@ -147,6 +147,10 @@ def main():
                     if b'Protection fault: ' + message not in out:
                         raise RuntimeError('Wrong fault report for native ' + tail.decode())
                     command('el', b'code:1')
+            # 10,000 DOS calls from EL0: el0_sync halts the machine if an
+            # SVC finds the kernel stack anywhere but where the program
+            # was entered.
+            command('native svc', b'Native AArch64 program OK')
             command('dostest', b'DOSTEST PASS')
             process.stdin.write(b'dostest ctrlc\r')
             process.stdin.flush()

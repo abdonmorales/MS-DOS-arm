@@ -97,8 +97,12 @@ user_check_args:
     cmp w20, #DOS_MAX_FUNCTION
     b.ls 1f
     cmp w20, #ARMDOS_DISK_FUNCTION
-    b.ne uc_ok                  // invalid function: no memory is touched
-    mov w20, #(DOS_MAX_FUNCTION + 1)
+    mov w9, #(DOS_MAX_FUNCTION + 1)
+    csel w20, w9, w20, eq
+    b.eq 1f
+    cmp w20, #ARMDOS_NET_FUNCTION
+    b.ne uc_ok                  // E2h and invalid functions take no pointers
+    mov w20, #(DOS_MAX_FUNCTION + 2)
 1:
     address x21, uc_table
     add x21, x21, x20, lsl #3
@@ -235,6 +239,8 @@ uc_special:
     b.eq uc_69
     cmp x25, #9
     b.eq uc_e0
+    cmp x25, #10
+    b.eq uc_e1
     b uc_sp_bad
 uc_09:                          // print until '$' or NUL
     mov x0, x9
@@ -403,6 +409,35 @@ uc_e0:                          // raw disk services
     mov x0, x13
     bl user_range_ok
     b uc_sp_return
+uc_e1:                          // packet driver: x1 buffer (null: error 87)
+    cbz x10, uc_sp_ok
+    cmp x9, #1
+    b.ne 1f
+    mov x0, x10                 // station address
+    mov x1, #6
+    mov x2, #1
+    bl user_range_ok
+    b uc_sp_return
+1:
+    cmp x9, #2                  // send: the driver rejects lengths over 1514
+    b.ne 2f
+    mov x0, x10
+    mov x1, #1514
+    cmp x11, x1
+    csel x1, x11, x1, lo
+    mov x2, #0
+    bl user_range_ok
+    b uc_sp_return
+2:
+    cmp x9, #3                  // receive: at most one 1514-byte frame stored
+    b.ne uc_sp_ok
+    mov x0, x10
+    mov x1, #1514
+    cmp x11, x1
+    csel x1, x11, x1, lo
+    mov x2, #1
+    bl user_range_ok
+    b uc_sp_return
 uc_sp_ok:
     mov x0, #0
 uc_sp_return:
@@ -413,7 +448,7 @@ uc_sp_bad:
     b uc_sp_return
 
 .section .rodata
-// Per function 00h-6Ch, then E0h: two slots of kind, register, a (u16).
+// Per function 00h-6Ch, then E0h and E1h: two slots of kind, register, a (u16).
 uc_table:
     .byte UC_NONE, 0, 0, 0, UC_NONE, 0, 0, 0   // 00h
     .byte UC_NONE, 0, 0, 0, UC_NONE, 0, 0, 0   // 01h
@@ -525,3 +560,4 @@ uc_table:
     .byte UC_NONE, 0, 0, 0, UC_NONE, 0, 0, 0   // 6Bh
     .byte UC_STR, 0, 0, 0, UC_NONE, 0, 0, 0   // 6Ch
     .byte UC_SPECIAL, 0, 9, 0, UC_NONE, 0, 0, 0   // E0h
+    .byte UC_SPECIAL, 0, 10, 0, UC_NONE, 0, 0, 0  // E1h

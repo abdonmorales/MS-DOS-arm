@@ -162,6 +162,16 @@ program_check_r:
 program_print:
     cbz x20, 3f
     ldrb w0, [x20]
+    cmp w0, #'s'                // "svc": many DOS calls in a row
+    b.ne 10f
+    mov x21, #10000
+11:
+    mov w8, #0x30
+    blr x19
+    subs x21, x21, #1
+    b.ne 11b
+    b 3f
+10:
     cmp w0, #'f'               // "fault": touch unmapped memory on purpose
     b.ne 3f
     ldrb w0, [x20, #5]          // "fault" variants for memory protection:
