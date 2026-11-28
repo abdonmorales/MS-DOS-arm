@@ -42,6 +42,7 @@ dos_call_dispatch:
     ldp x2, x3, [sp, #16]
     ldp x0, x1, [sp], #64
 1:
+dos_call_table:
     adr x9, dos_table
     ldrsw x10, [x9, w8, uxtw #2]
     add x10, x9, x10
@@ -55,6 +56,25 @@ dos_call_dispatch:
 2:
     ldp x29, x30, [sp], #16
     ret
+// The same for protected programs: el0_dos_call already polled for Ctrl-C
+// before it checked the arguments, so no handler may run in between.
+dos_call_el0:
+    cmp w8, #DOS_MAX_FUNCTION
+    b.ls 1f
+    cmp w8, #ARMDOS_SCREEN_FUNCTION
+    b.eq fbcon_dos_info         // no pointers, no kernel addresses returned
+    cmp w8, #ARMDOS_NET_FUNCTION
+    mov w9, #(DOS_MAX_FUNCTION + 2)
+    b.eq 2f
+    cmp w8, #ARMDOS_DISK_FUNCTION
+    b.ne dos_call_invalid
+    mov w9, #(DOS_MAX_FUNCTION + 1)
+2:
+    mov w8, w9
+1:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    b dos_call_table
 dos_call_extension:
     cmp w8, #ARMDOS_NET_FUNCTION
     b.eq 1f
@@ -578,8 +598,17 @@ ctrl_c_raise:
     address x0, dos_vectors
     ldr x9, [x0, #0x23 * 8]
     cbz x9, 1f
+    adrp x10, cur_el0
+    ldr x10, [x10, :lo12:cur_el0]
+    cbnz x10, 3f
     mov x0, #0
     blr x9
+    cbz x0, 2f
+    b 1f
+3:
+    mov x0, x9                  // a protected program's handler runs at EL0
+    mov x1, #0
+    bl el0_upcall
     cbz x0, 2f
 1:
     address x0, process_frames
