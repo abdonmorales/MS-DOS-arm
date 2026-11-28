@@ -265,11 +265,24 @@ usb_core_init:
     unframe
 
 // x0 = device, x1 = setup packet, through usb_ctrl_buf. Returns x0 = result.
+// An IN reply is read into a zeroed buffer: a short reply leaves zeros
+// (bLength 0 ends a descriptor walk), never stale bytes.
 usb_control:
+    ldv x2, usb_ctrl_buf
+    tbz x1, #7, 2f
+    lsr x3, x1, #48
+    add x3, x3, #7
+    lsr x3, x3, #3
+    mov x4, x2
+1:
+    cbz x3, 2f
+    str xzr, [x4], #8
+    sub x3, x3, #1
+    b 1b
+2:
     adrp x9, usb_hc
     add x9, x9, :lo12:usb_hc
     ldr x9, [x9, #HC_CONTROL]
-    ldv x2, usb_ctrl_buf
     br x9
 
 // x0 = device, x1 = endpoint address: CLEAR_FEATURE(ENDPOINT_HALT) after
@@ -827,9 +840,17 @@ usb_poll_key:
     cmp x1, #3
     b.lo 3f
     stv xzr, usb_kbd_errors, x3
+    mov x21, x1
     mov x0, x20
     mov x1, #8
     bl usb_inval
+21:
+    cmp x21, #8                 // a short report: the rest reads as no keys
+    b.hs 22f
+    strb wzr, [x20, x21]
+    add x21, x21, #1
+    b 21b
+22:
     mov x0, x20
     bl usb_kbd_report
 3:
@@ -862,8 +883,12 @@ usb_kbd_report:
     add x2, x2, #1
     cmp x2, #8
     b.lo 2b
-    mov x0, x23                 // newly pressed
+    ldv x24, usb_keyq_tail      // newly pressed
+    mov x0, x23
     bl usb_kbd_press
+    ldv x2, usb_keyq_tail       // lock keys and the like queue nothing:
+    cmp x2, x24                 // they never repeat
+    b.eq 4f
     stv x23, usb_kbd_repeat_key, x2
     usb_imm x0, 500000             // typematic delay
     bl usb_deadline
@@ -1071,6 +1096,7 @@ usb_msc_start:
     mov x1, #6
     mov x2, #36
     mov x3, #1
+    mov x4, #0
     bl usb_msc_command
     cbnz x0, usb_msc_bad
     ldv x20, usb_bounce
@@ -1090,20 +1116,30 @@ usb_msc_start:
     cmp x21, #32
     b.lo 1b
     usb_say "\""
-    // TEST UNIT READY until the medium is ready (sense data on failure).
-    mov x21, #40
+    // TEST UNIT READY until the medium is ready: retried (after REQUEST
+    // SENSE) only on a check condition and for at most 10 s; a transport
+    // failure ends it at once, so a wedged disk cannot hold up the boot.
+    usb_imm x0, 10000000
+    bl usb_deadline
+    mov x21, x0
 3:
     address x0, usb_scsi_tur
     mov x1, #6
     mov x2, #0
     mov x3, #0
+    mov x4, #0
     bl usb_msc_command
     cbz x0, 4f
+    cmp x0, #1
+    b.ne 31f
     bl usb_msc_sense
+    mov x0, x21
+    bl usb_expired
+    cbnz x0, 31f
     mov x0, #50
     bl usb_delay_ms
-    subs x21, x21, #1
-    b.ne 3b
+    b 3b
+31:
     usb_say " not ready\r\n"
     b usb_msc_fail
 4:
@@ -1111,6 +1147,7 @@ usb_msc_start:
     mov x1, #10
     mov x2, #8
     mov x3, #1
+    mov x4, #0
     bl usb_msc_command
     cbz x0, 5f
     bl usb_msc_sense
@@ -1118,6 +1155,7 @@ usb_msc_start:
     mov x1, #10
     mov x2, #8
     mov x3, #1
+    mov x4, #0
     bl usb_msc_command
     cbnz x0, usb_msc_bad_nl
 5:
@@ -1156,18 +1194,23 @@ usb_msc_sense:
     mov x1, #6
     mov x2, #18
     mov x3, #1
+    mov x4, #0
     bl usb_msc_command
     unframe
 
 // x0 = CDB, x1 = CDB length, x2 = data length (at most USB_BOUNCE, in or
-// out of usb_bounce), x3 = 1 data in / 0 data out. Returns x0 = 0 passed,
-// 1 command failed (check condition), 2 transport failure.
+// out of usb_bounce), x3 = 1 data in / 0 data out, x4 = 1 when all of the
+// data must move (READ/WRITE: a short transfer or a nonzero residue with
+// good status counts as a failed command). Returns x0 = 0 passed, 1 command
+// failed (check condition), 2 transport failure.
 usb_msc_command:
     enter
     mov x19, x0
     mov x20, x1
     mov x21, x2
     mov x22, x3
+    mov x26, #0                 // bytes the data stage moved
+    mov x27, x4
     ldv x23, usb_msc_dev
     cbz x23, 98f
     ldv x24, usb_small_buf      // CBW
@@ -1214,7 +1257,10 @@ usb_msc_command:
     address x9, usb_hc
     ldr x9, [x9, #HC_BULK]
     blr x9
-    cbz x0, 2f
+    cbnz x0, 12f
+    mov x26, x1
+    b 2f
+12:
     cmp x0, #USB_STALL
     b.ne 97f
     mov x0, x23                 // stalled data: clear it, the CSW follows
@@ -1273,7 +1319,16 @@ usb_msc_command:
     mov x0, #1
     leave
 6:
+    cbz x27, 7f
+    cmp x26, x21                // all of it, by both counts
+    b.ne 61f
+    ldr w2, [x24, #1032]        // dCSWDataResidue
+    cbnz w2, 61f
+7:
     mov x0, #0
+    leave
+61:
+    mov x0, #1
     leave
 97:
     // Reset recovery (BOT 5.3.4): class reset, then clear both halts.
@@ -1325,7 +1380,8 @@ usb_msc_rw:
     mov x2, x24
     bl usb_copy
 2:
-    mov x25, #3                 // tries
+    mov x25, #3                 // tries after a check condition
+    mov x26, #1                 // one more try after a transport failure
 3:
     // READ(10) / WRITE(10): opcode, LBA (big-endian), length.
     sub sp, sp, #16
@@ -1343,16 +1399,20 @@ usb_msc_rw:
     mov x1, #10
     mov x2, x24
     eor x3, x22, #1
+    mov x4, #1
     bl usb_msc_command
     add sp, sp, #16
     cbz x0, 4f
     cmp x0, #1
     b.ne 31f
     bl usb_msc_sense
-31:
     subs x25, x25, #1
     b.ne 3b
     b 7f
+31:
+    subs x26, x26, #1           // already reset-recovered once: give up
+    b.lo 7f
+    b 3b
 4:
     cbnz x22, 5f
     mov x0, x21
@@ -1488,9 +1548,26 @@ usb_msc_sectors: .skip 8        // capacity in 512-byte sectors (0: no disk)
 // Sets aside the DMA pool (EfiLoaderData pages survive ExitBootServices).
 usb_reserve:
     frame
-    mov x0, #USB_DMA_PAGES
+    sub sp, sp, #16
+    mov x2, #0xffffffff         // AllocateMaxAddress: below 4 GiB, so a
+    str x2, [sp]                // 32-bit (AC64 = 0) controller can reach it
+    mov x0, #1
+    mov x1, #2                  // EfiLoaderData
+    mov x2, #USB_DMA_PAGES
+    mov x3, sp
+    address x4, boot_services
+    ldr x4, [x4]
+    ldr x4, [x4, #40]           // AllocatePages
+    blr x4
+    ldr x2, [sp]
+    add sp, sp, #16
+    mov x3, x0
+    mov x0, x2
+    cbz x3, 2f
+    mov x0, #USB_DMA_PAGES      // none low: anywhere (xHCI then needs AC64)
     bl plat_alloc_pages
     cbz x0, 1f
+2:
     stv x0, usb_dma_base, x2
     stv x0, usb_dma_next, x2
     add x0, x0, #(USB_DMA_PAGES * 4096)

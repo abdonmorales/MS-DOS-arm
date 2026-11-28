@@ -39,7 +39,7 @@ def key_name(ch):
 
 
 class Machine:
-    def __init__(self, args, directory, boot, disk, hub):
+    def __init__(self, args, directory, boot, disk, hub, empty=False):
         self.timeout = args.timeout
         self.output = bytearray()
         monitor = directory / 'monitor.sock'
@@ -47,9 +47,13 @@ class Machine:
                '-bios', str(args.firmware),
                '-drive', f'file={boot},format=raw,if=none,id=dos',
                '-device', 'virtio-blk-pci,drive=dos',
-               '-drive', f'file={disk},format=raw,if=none,id=usbdisk',
+               '-drive', (f'file={disk},format=raw,if=none,id=usbdisk' if not empty
+                          else 'if=none,id=usbdisk'),
                '-device', 'qemu-xhci,id=xhci']
-        if hub:
+        if empty:
+            cmd += ['-device', 'usb-kbd',
+                    '-device', 'usb-storage,drive=usbdisk,removable=on']
+        elif hub:
             cmd += ['-device', 'usb-hub,bus=xhci.0,port=1,id=hub',
                     '-device', 'usb-kbd,bus=xhci.0,port=1.1',
                     '-device', 'usb-storage,bus=xhci.0,port=1.2,drive=usbdisk']
@@ -263,8 +267,26 @@ def main():
             checks += 1
         finally:
             machine.close(args.log.with_suffix('.hub.log') if args.log else None)
+        # 3. A disk that never becomes ready (removable, no medium): the
+        # TEST UNIT READY loop gives up within its 10 s limit, no letter is
+        # assigned, and the keyboard still works.
+        machine = Machine(args, directory, boot_image, disk, hub=False, empty=True)
+        try:
+            started = time.monotonic()
+            text = machine.until(b'A:\\>', timeout=45)
+            if b'not ready' not in text or b'USB: disk is drive' in text:
+                raise RuntimeError('an empty USB drive was not refused:\n'
+                                   + text.decode(errors='replace'))
+            if time.monotonic() - started > 40:
+                raise RuntimeError('an empty USB drive held up the boot')
+            machine.type('ver\r')
+            if b'ARM DOS Version 4.00' not in machine.until(b'A:\\>'):
+                raise RuntimeError('keyboard failed next to an empty USB drive')
+            checks += 1
+        finally:
+            machine.close(args.log.with_suffix('.empty.log') if args.log else None)
     print(f'PASS: USB on QEMU virt (xHCI, keyboard via monitor sendkey, mass storage '
-          f'read/write verified with fsck.fat and mtools, hub), {checks} checks.')
+          f'read/write verified with fsck.fat and mtools, hub, no-medium timeout), {checks} checks.')
 
 
 if __name__ == '__main__':

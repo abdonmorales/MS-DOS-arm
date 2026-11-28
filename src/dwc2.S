@@ -77,6 +77,10 @@ dwc2_init:
     cmp w2, w3
     b.ne dwc2_init_fail
 1:
+    ldv x2, usb_dma_end         // the bus alias reaches the first GiB only
+    mov x3, #0x40000000
+    cmp x2, x3
+    b.hi dwc2_init_fail
     ldr w2, [x19, #DWC2_GHWCFG2]
     ubfx w2, w2, #14, #4
     cmp w2, #1                  // two channels at least

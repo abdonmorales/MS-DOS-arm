@@ -69,9 +69,39 @@ xhci_init:
     orr x20, x20, x3, lsl #32
 1:
     cbz x20, xhci_init_fail
+    // BAR size (decoding off while the BAR reads back its mask), so the
+    // kernel's page tables can map all of it as Device memory: by default
+    // they cover MMIO below 1 TiB only.
+    ldrh w2, [x19, #4]
+    bic w2, w2, #7
+    strh w2, [x19, #4]
+    ldr w22, [x19, #0x10]
+    mov w2, #-1
+    str w2, [x19, #0x10]
+    ldr w23, [x19, #0x10]
+    str w22, [x19, #0x10]
+    mov x24, #0xffffffff        // 32-bit BAR: the high half is all ones
+    and w3, w22, #6
+    cmp w3, #4
+    b.ne 11f
+    ldr w22, [x19, #0x14]
+    mov w2, #-1
+    str w2, [x19, #0x14]
+    ldr w24, [x19, #0x14]
+    str w22, [x19, #0x14]
+11:
+    and x23, x23, #0xfffffff0
+    orr x23, x23, x24, lsl #32
+    neg x23, x23                // size
+    mov x2, #0x10000
+    cmp x23, x2
+    csel x23, x2, x23, lo       // at least the 64 KiB xHCI expects
     ldrh w2, [x19, #4]
     orr w2, w2, #6              // memory space + bus master
     strh w2, [x19, #4]
+    mov x0, x20
+    add x1, x20, x23
+    bl mmu_map_device           // no-op unless the kernel's tables are live
     stv x20, xhci_cap, x2
     ldrb w2, [x20]              // CAPLENGTH
     add x21, x20, x2
@@ -94,6 +124,12 @@ xhci_init:
     csel w2, w3, w2, hi
     stv x2, xhci_nslots, x3
     ldr w2, [x20, #0x10]        // HCCPARAMS1
+    tbnz w2, #0, 2f             // AC64: 64-bit addresses
+    ldv x3, usb_dma_end         // a 32-bit controller needs the pool low
+    mov x4, #0x100000000
+    cmp x3, x4
+    b.hi xhci_init_fail
+2:
     mov x3, #32
     tst w2, #4                  // CSZ: 64-byte contexts
     mov x4, #64
@@ -513,7 +549,13 @@ xhci_events:
     ubfx w16, w14, #10, #6
     cmp w16, #TRB_EV_COMMAND
     b.ne 2f
-    lsr w16, w15, #24
+    ldr x16, [x13]              // the command TRB it completes
+    adrp x14, xhci_cmd_trb
+    ldr x14, [x14, :lo12:xhci_cmd_trb]
+    cmp x16, x14
+    b.ne 4f                     // a stale completion: not ours
+    lsr w16, w15, #24           // completion code
+    ldr w14, [x13, #12]         // control again (w14 was reused)
     lsr w15, w14, #24           // slot
     orr x15, x15, x16, lsl #32
     orr x15, x15, #(1 << 63)
@@ -565,6 +607,7 @@ xhci_command:
     mov w2, #0
     mov w3, w20
     bl xhci_push
+    stv x0, xhci_cmd_trb, x2
     ldv x2, xhci_db
     str wzr, [x2]               // doorbell 0: the command ring
     usb_imm x0, 2000000
@@ -643,14 +686,32 @@ xhci_reset_dci:
     ldr x21, [x19, #USBD_ADDR]
     lsl w22, w20, #16
     orr w22, w22, w21, lsl #24
-    mov x0, #0
-    mov w1, #(TRB_RESET_EP << 10)
-    orr w1, w1, w22
-    bl xhci_command
-    cmp x0, #1
+    // The endpoint's state in the output context: halted needs Reset
+    // Endpoint, running needs Stop Endpoint, stopped needs neither (a
+    // second reset after a stall costs only the Set TR Dequeue).
+    address x2, usb_devs
+    sub x2, x19, x2
+    mov x3, #USBD_SIZE
+    udiv x2, x2, x3
+    address x3, xhci_out_ctx
+    ldr x23, [x3, x2, lsl #3]
+    ldv x2, xhci_csz
+    mul x2, x2, x20
+    add x23, x23, x2
+    mov x0, x23
+    mov x1, #4
+    bl usb_inval
+    ldr w2, [x23]
+    and w2, w2, #7
+    cmp w2, #3                  // stopped
     b.eq 1f
-    mov x0, #0
+    cbz w2, 1f                  // disabled
+    mov w1, #(TRB_RESET_EP << 10)
+    cmp w2, #2                  // halted
+    b.eq 2f
     mov w1, #(TRB_STOP_EP << 10)
+2:
+    mov x0, #0
     orr w1, w1, w22
     bl xhci_command
 1:
@@ -1160,6 +1221,7 @@ xhci_evt: .skip 8
 xhci_evt_idx: .skip 8
 xhci_evt_cyc: .skip 8           // must follow xhci_evt_idx
 xhci_cmd_result: .skip 8
+xhci_cmd_trb: .skip 8
 xhci_cmd_rs: .skip XHCI_RS_SIZE
 xhci_in_ctx: .skip USB_MAXDEV * 8
 xhci_out_ctx: .skip USB_MAXDEV * 8
