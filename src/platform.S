@@ -2,7 +2,8 @@
 // Platform layer. UEFI is only the boot loader: once the runtime has found a
 // console UART (ACPI SPCR) and the boot disk on virtio-blk (ACPI MCFG + PCI
 // ECAM), it reserves its memory, calls ExitBootServices and from then on owns
-// the machine: its own exception vectors, polled PL011 console, virtio-blk
+// the machine: its own exception vectors, PL011 console (interrupt driven,
+// src/irq.S), virtio-blk
 // driver, memory arena and program loader. On boards without those drivers it
 // stays in firmware mode and uses UEFI services instead.
 
