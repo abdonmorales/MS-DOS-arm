@@ -85,8 +85,15 @@ def run(board, qemu, kernel, card, directory, pristine):
     text = log.read_text(errors='replace') if log.exists() else ''
     if 'SDTEST PASS' not in text:
         raise SystemExit(f'SD driver test failed (board {board}, {card.name}):\n' + text)
-    if mini is not None and 'MU OK' not in mini.read_text(errors='replace'):
-        raise SystemExit(f'mini UART output missing (board {board})')
+    if mini is not None:
+        mini_text = mini.read_text(errors='replace')
+        if 'MU OK' not in mini_text:
+            raise SystemExit(f'mini UART output missing (board {board})')
+        marker = 'ARMDOS: sdhci init ok, raw UART check=00000000a5a5c3c3'
+        if marker not in text:
+            raise SystemExit('Raw checkpoint output (src/dbguart.S) missing on the PL011')
+        if marker not in mini_text:
+            raise SystemExit('Raw checkpoint output (src/dbguart.S) missing on the mini UART')
     modes = {int(p): int(m) for p, m in re.findall(r'pass (\d): dma mode (\d)', text)}
     expected = {2: 2, 1: 1, 0: 0} if board == 'zynq' else {2: 0, 1: 0, 0: 0}
     if modes != expected:
@@ -158,7 +165,8 @@ def main():
                     'zynq': 'generic SDHCI on QEMU xlnx-zcu102 (ADMA2, SDMA, PIO)'}[board]
             print(f'PASS: {name}: SDSC and SDHC cards, multi-block and read-ahead '
                   'transfers checked against the card image'
-                  + (', mini UART' if board != 'zynq' else '') + '.')
+                  + (', mini UART and raw checkpoint output on both UARTs'
+                     if board != 'zynq' else '') + '.')
 
 
 if __name__ == '__main__':

@@ -2,14 +2,18 @@
 """Run ARM DOS in QEMU `virt`, including HVF on Apple Silicon hosts.
 
 Boot a disk image:     run.py build/msdos-arm64.img
+Fetch and boot the ISO of the latest release: run.py --iso latest
 Boot the live ISO:     run.py --iso images/armdos.iso
 Install to a new disk: run.py --iso images/armdos.iso --disk armdos-disk.img
 Boot the installed disk afterwards: run.py armdos-disk.img
+With a screen window as well:      run.py --screen build/msdos-arm64.img
 
 The image argument and every --disk are writable VirtIO disks; the image is
 the one the firmware tries first, unless --iso is given, in which case the
 read-only CD comes first. A --disk that does not exist is created as a blank
-sparse file of --disk-size. Without --firmware the runner looks for ARM64
+sparse file of --disk-size. `--iso latest` downloads armdos.iso of the
+latest GitHub release into images/ (tools/fetch_release.py, SHA-256 checked)
+and boots it. Without --firmware the runner looks for ARM64
 UEFI firmware where Homebrew, Debian/Ubuntu and Fedora install it.
 """
 import argparse
@@ -19,6 +23,7 @@ import platform
 import re
 import shlex
 import shutil
+import sys
 
 FIRMWARE_NAMES = ['share/qemu/edk2-aarch64-code.fd']       # under a Homebrew prefix
 FIRMWARE_PATHS = [
@@ -96,9 +101,15 @@ def build_command(args, firmware):
     cpu = 'cortex-a72' if accel == 'tcg' else 'host'
     cmd = [args.qemu, '-machine', 'virt', '-accel', accel, '-cpu', cpu,
            '-m', str(args.memory), '-bios', str(firmware.absolute()),
-           '-nographic', '-net', 'none', '-no-reboot',
+           '-net', 'none', '-no-reboot',
            # EDK2 otherwise waits out a hidden boot-menu timeout (~5 s).
            '-boot', 'menu=on,splash-time=0']
+    if args.screen:
+        # A ramfb screen in a QEMU window (EDK2 gives it a GOP, which the
+        # native console mirrors); the serial console stays in the terminal.
+        cmd += ['-device', 'ramfb', '-serial', 'mon:stdio']
+    else:
+        cmd += ['-nographic']
     boot = 0
     if args.iso:
         cmd += ['-device', 'virtio-scsi-pci',
@@ -120,7 +131,8 @@ def main():
     parser.add_argument('image', type=Path, nargs='?',
                         help='raw disk image to boot (writable)')
     parser.add_argument('--iso', type=Path,
-                        help='live ISO to boot from a read-only CD drive')
+                        help='live ISO to boot from a read-only CD drive; "latest" '
+                             'downloads the latest release ISO into images/ first')
     parser.add_argument('--disk', type=Path, action='append', default=[],
                         help='extra writable raw disk, e.g. an INSTALL target; '
                              'created blank if missing (repeatable)')
@@ -131,12 +143,25 @@ def main():
     parser.add_argument('--qemu', default='qemu-system-aarch64')
     parser.add_argument('--accel', choices=['auto', 'tcg', 'hvf', 'kvm'], default='auto')
     parser.add_argument('--memory', type=positive_mib, default=256, help='RAM in MiB')
+    parser.add_argument('--screen', action='store_true',
+                        help='also show the console on a screen in a QEMU window (ramfb)')
     parser.add_argument('--print', action='store_true', dest='print_only',
                         help='print the QEMU command instead of running it')
     args = parser.parse_args()
 
     if not args.image and not args.iso:
         parser.error('give a disk image, --iso, or both')
+    if args.iso and str(args.iso) == 'latest' and not args.iso.exists():
+        import urllib.error
+        import fetch_release
+        cached = Path(__file__).resolve().parent.parent / 'images' / 'armdos.iso'
+        try:
+            args.iso = fetch_release.fetch(['armdos.iso'])['armdos.iso']
+        except (urllib.error.URLError, OSError, SystemExit) as error:
+            if not cached.is_file():
+                parser.error(f'--iso latest: could not download the release ISO ({error})')
+            print(f'run.py: download failed ({error}); using {cached}', file=sys.stderr)
+            args.iso = cached
     if args.image and not args.image.is_file():
         parser.error(f'{args.image}: not an existing disk image file')
     if args.iso and not args.iso.is_file():

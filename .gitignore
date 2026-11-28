@@ -4,3 +4,7 @@ __pycache__/
 /*.img
 .venv/
 /.qemu/
+# Release assets are published on GitHub Releases, never committed;
+# tools/fetch_release.py downloads them here.
+/images/*
+!/images/README.md
