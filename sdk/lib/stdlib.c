@@ -132,7 +132,13 @@ long strtol(const char *restrict s, char **restrict end, int base)
 unsigned long long strtoull(const char *restrict s, char **restrict end, int base)
 {
     int neg;
+    int saved = errno;
+    errno = 0;
     unsigned long long v = parse_number(s, end, base, &neg, ULLONG_MAX, ULLONG_MAX);
+    if (errno == ERANGE)
+        return v;       /* overflow stays ULLONG_MAX, even for "-..." */
+    if (errno == 0)
+        errno = saved;
     return neg ? 0 - v : v;
 }
 

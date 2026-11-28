@@ -121,6 +121,8 @@ def main():
             if kind == R_AARCH64_ABS64:
                 if sym_shndx == SHN_ABS:
                     continue    # an absolute constant, not an address
+                if sym_shndx == 0 and symbol:
+                    continue    # undefined weak symbol: the slot stays NULL
                 if target['type'] == SHT_NOBITS:
                     problems.append(f'ABS64 in .bss at {offset:#x}')
                     continue

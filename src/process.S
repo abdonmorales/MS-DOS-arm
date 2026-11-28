@@ -181,8 +181,9 @@ exec_read_image:
     b.hi exec_unload_bad_format
     add x11, x25, #8
 4:
-    cmp x11, x10
-    b.hs 41f
+    add x12, x11, #2            // a whole entry left (odd sizes end early)
+    cmp x12, x10
+    b.hi 41f
     ldrh w12, [x11], #2
     lsr w13, w12, #12
     cbz w13, 4b                 // IMAGE_REL_BASED_ABSOLUTE (padding)
