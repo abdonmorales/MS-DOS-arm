@@ -3,10 +3,10 @@
 // UART's receive interrupt feeding a ring buffer, and asynchronous Ctrl-C.
 //
 // Interrupt controllers: GICv2 (MMIO CPU interface) or GICv3 (system
-// register CPU interface), found through the ACPI MADT, on QEMU virt; the
-// BCM2836 local controller plus the BCM2835 controller on a Raspberry Pi 3.
-// The UART's interrupt comes from SPCR (GIC) or is the fixed BCM2835 number.
-// Firmware mode never enables interrupts; nor does a kernel left at EL2.
+// register CPU interface), found through the ACPI MADT (QEMU virt); the
+// PL011's interrupt comes from SPCR. Firmware mode never enables
+// interrupts, nor does a kernel left at EL2, nor the Raspberry Pi 3 (its
+// BCM2836/BCM2835 controllers are not driven yet: console polled, no tick).
 //
 // The vectors in src/platform.S send entries 5 (IRQ, current EL, SP_ELx)
 // and 9 (IRQ from a lower EL) here before anything else in plat_exception.
@@ -36,9 +36,6 @@
 .equ IRQ_TIMER_PPI, 27          // EL1 virtual timer (SBSA)
 .equ IRQ_GICV2, 2
 .equ IRQ_GICV3, 3
-.equ IRQ_PI, 4
-.equ PI_LOCAL, 0x40000000       // BCM2836 local interrupt controller
-.equ PI_IC, 0x3f00b200          // BCM2835 interrupt controller
 
 .section .text
 
@@ -276,8 +273,6 @@ irq_ack:
     ldv x2, irq_kind
     cmp x2, #IRQ_GICV3
     b.eq 3f
-    cmp x2, #IRQ_PI
-    b.eq 4f
     ldv x2, irq_gicc
     ldr w1, [x2, #0x0c]         // GICC_IAR
     and x0, x1, #0x3ff
@@ -286,51 +281,12 @@ irq_ack:
     mrs x1, S3_0_C12_C12_0      // ICC_IAR1_EL1
     and x0, x1, #0xffffff
     ret
-4:
-    // Pi: the core 0 interrupt source register names the timer, or the
-    // GPU controller whose pending registers name the UART.
-    movz x2, #0x0060
-    movk x2, #(PI_LOCAL >> 16), lsl #16
-    ldr w3, [x2]
-    tbz w3, #3, 41f             // CNTVIRQ
-    mov x0, #IRQ_TIMER_PPI
-    mov x1, x0
-    ret
-41:
-    tbz w3, #8, 49f             // GPU interrupt
-    movz x2, #(PI_IC & 0xffff)
-    movk x2, #(PI_IC >> 16), lsl #16
-    ldv x4, irq_uart_id
-    cmp x4, #32
-    b.hs 42f
-    ldr w3, [x2, #4]            // IRQ pending 1
-    lsr w3, w3, w4
-    tbz w3, #0, 49f
-    mov x0, x4
-    mov x1, x0
-    ret
-42:
-    sub x5, x4, #32
-    ldr w3, [x2, #8]            // IRQ pending 2
-    lsr w3, w3, w5
-    tbz w3, #0, 49f
-    mov x0, x4
-    mov x1, x0
-    ret
-49:
-    mov x0, #1023
-    mov x1, x0
-    ret
-
 irq_eoi:
     ldv x2, irq_kind
     cmp x2, #IRQ_GICV3
     b.eq 3f
-    cmp x2, #IRQ_PI
-    b.eq 4f
     ldv x2, irq_gicc
     str w0, [x2, #0x10]         // GICC_EOIR
-4:
     ret
 3:
     msr S3_0_C12_C12_1, x0      // ICC_EOIR1_EL1
@@ -361,20 +317,12 @@ irq_tick:
 // drains too, so a lost interrupt can only delay a key by one tick.
 irq_uart_rx:
     ldv x4, plat_uart
-    ldv x5, plat_uart_type
-    cbnz x5, 1f
     mov w0, #0x50               // clear RX and receive-timeout interrupts
     str w0, [x4, #0x44]
     dsb sy
 1:
-    cbnz x5, 2f
-    ldr w0, [x4, #0x18]         // PL011 UARTFR: RXFE
+    ldr w0, [x4, #0x18]         // UARTFR: RXFE
     tbnz w0, #4, 8f
-    b 3f
-2:
-    ldr w0, [x4, #0x14]         // mini UART LSR: data ready
-    tbz w0, #0, 8f
-3:
     ldr w0, [x4]
     and w0, w0, #0xff
     ldv x1, irq_rx_head
@@ -658,10 +606,6 @@ irq_init:
     mrs x0, CurrentEL
     cmp x0, #4                  // EL1 only
     b.ne 9f
-    ldv x0, plat_uart
-    lsr x0, x0, #24
-    cmp x0, #0x3f               // Raspberry Pi 3 peripherals
-    b.eq 30f
     ldv x19, irq_gicd
     cbz x19, 9f
     ldv x0, plat_uart_type      // a PL011 with an SPCR interrupt
@@ -784,33 +728,6 @@ irq_init:
     msr S3_0_C12_C12_7, x0      // ICC_IGRPEN1_EL1
     isb
     b 40f
-30:
-    // Raspberry Pi 3: the virtual timer through the core 0 timer control
-    // of the local controller, the UART through the BCM2835 controller
-    // (GPU interrupts reach core 0 by default).
-    mov x0, #IRQ_PI
-    stv x0, irq_kind, x2
-    mov x0, #IRQ_TIMER_PPI
-    stv x0, irq_timer_id, x2
-    movz x2, #0x0040
-    movk x2, #(PI_LOCAL >> 16), lsl #16
-    ldr w0, [x2]
-    orr w0, w0, #8              // nCNTVIRQ -> IRQ
-    str w0, [x2]
-    movz x2, #(PI_IC & 0xffff)
-    movk x2, #(PI_IC >> 16), lsl #16
-    ldv x0, plat_uart_type
-    cbnz x0, 31f
-    mov x0, #57                 // PL011: GPU IRQ 57
-    stv x0, irq_uart_id, x3
-    mov w0, #(1 << 25)
-    str w0, [x2, #0x14]         // enable IRQs 2
-    b 40f
-31:
-    mov x0, #29                 // AUX (mini UART): GPU IRQ 29
-    stv x0, irq_uart_id, x3
-    mov w0, #(1 << 29)
-    str w0, [x2, #0x10]         // enable IRQs 1
 40:
     // Timer: CNTV at IRQ_HZ; the physical timer stays off.
     msr cntp_ctl_el0, xzr
@@ -831,20 +748,12 @@ irq_init:
     stv xzr, irq_rx_tail, x2
     bl irq_uart_rx
     ldv x2, plat_uart
-    ldv x0, plat_uart_type
-    cbnz x0, 41f
     mov w0, #0x7ff
     str w0, [x2, #0x44]         // UARTICR: clear everything
     ldr w0, [x2, #0x38]
     mov w1, #0x50               // UARTIMSC: RXIM | RTIM
     orr w0, w0, w1
     str w0, [x2, #0x38]
-    b 42f
-41:
-    ldr w0, [x2, #4]            // AUX_MU_IER: receive interrupt
-    orr w0, w0, #1
-    str w0, [x2, #4]
-42:
     mov x0, #1
     stv x0, irq_active, x2
     dsb sy
@@ -891,7 +800,7 @@ irq_spool_link: .quad print_spool_poll
 .section .bss
 .balign 8
 irq_active: .skip 8             // 1 once interrupts run (native mode)
-irq_kind: .skip 8               // IRQ_GICV2, IRQ_GICV3 or IRQ_PI
+irq_kind: .skip 8               // IRQ_GICV2 or IRQ_GICV3
 irq_gicd: .skip 8
 irq_gicc: .skip 8               // GICv2 CPU interface
 irq_gicr: .skip 8               // GICv3 redistributors
