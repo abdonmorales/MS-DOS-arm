@@ -287,8 +287,9 @@ native mode and returns to UEFI in firmware mode.
 
 **Utilities** (each a native `NAME.EXE`): `APPEND`, `ASSIGN`, `ATTRIB`,
 `BACKUP`, `CHKDSK`, `COMP`, `DISKCOMP`, `DISKCOPY`, `EDLIN`, `FC`, `FIND`,
-`FORMAT`, `JOIN`, `LABEL`, `MEM`, `MORE`, `RECOVER`, `REPLACE`, `RESTORE`,
-`SORT`, `SUBST`, `SYS`, `TREE` and `XCOPY`, plus `INSTALL` and `BASIC`.
+`FORMAT`, `JOIN`, `LABEL`, `MEM`, `MODE`, `MORE`, `PRINT`, `RECOVER`,
+`REPLACE`, `RESTORE`, `SORT`, `SUBST`, `SYS`, `TREE` and `XCOPY`, plus
+`INSTALL` and `BASIC`.
 
 **Drivers and `CONFIG.SYS`:** `BREAK`, `BUFFERS`, `COUNTRY`, `DEVICE`,
 `FCBS`, `FILES`, `INSTALL`, `LASTDRIVE`, `REM`, `SHELL` and `STACKS`.

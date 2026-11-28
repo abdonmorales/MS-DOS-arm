@@ -1380,7 +1380,7 @@ kw_status: .asciz "STATUS"
 parities: .asciz "NOEMS"
 retries: .asciz "NEBR"
 .balign 2
-known_pages: .short 437, 850, 860, 863, 865, 0
+known_pages: .short 437, 850, 860, 862, 863, 864, 865, 0  // COUNTRY.SYS
 .balign 4
 // Pairs: what may be typed (two-digit DOS abbreviation), the rate.
 baud_table:
