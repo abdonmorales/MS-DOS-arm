@@ -191,6 +191,7 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `make smoke-firmware` | The same checks with ACPI hidden, so the kernel stays in firmware mode |
 | `make fat-test` | Stress-tests `src/fat.S` on FAT12/16/32 images under `qemu-aarch64` (needs `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross`, `qemu-user`) |
 | `make pi-test` | The Pi 3 SD-card and UART drivers, bare metal on QEMU `raspi3b` |
+| `make usb-test` | The USB host stack: QEMU `virt` with `qemu-xhci`, a USB keyboard typed into through the QEMU monitor's `sendkey` and a USB disk read and written as a drive letter (checked with `fsck.fat` and mtools), again behind a `usb-hub`; then the Pi 3 DWC2 driver bare metal on `raspi3b` |
 | `make fb-test` | The framebuffer console: QEMU `virt` with `ramfb` and the Pi mailbox framebuffer on `raspi3b`, screens read back with `screendump` and decoded against the font |
 | `make iso-test` | Live boot as CD and USB stick, `INSTALL` to blank disks, a boot of the installed disk, and a reproducible ISO |
 | `make validate` | Both disk images: FAT checks, payload comparison and a QEMU boot; writes `build/validation.json` |
@@ -419,6 +420,18 @@ returns. It runs over the kernel's virtio-blk or SDHCI driver in native mode
 and over UEFI Block I/O in firmware mode. If the boot volume is read-only or
 not FAT, the firmware's file system is used instead.
 
+USB (native mode only, polled): `src/xhci.S` drives a PCI xHCI controller
+(class 0C0330h, found through the same ECAM), `src/dwc2.S` the Raspberry Pi
+3's DesignWare OTG core, and `src/usb.S` holds enumeration, a hub driver, a
+HID boot-protocol keyboard and USB mass storage (Bulk-Only Transport, SCSI,
+512-byte sectors). The keyboard is read after the serial UART; keys arrive as
+a terminal would send them (cursor and function keys as VT220 escape
+sequences, Ctrl-C as 03h). A USB disk's first FAT partition becomes the next
+free drive letter after the `CONFIG.SYS` drives. Devices are found once at
+boot (no hot-plug). With QEMU, add for example `-device qemu-xhci -device
+usb-kbd -drive file=usb.img,if=none,id=u,format=raw -device
+usb-storage,drive=u`.
+
 ## Raspberry Pi 3
 
 `make pi-image` builds a 128 MiB SD-card image for the Pi 3B/3B+ (not
@@ -428,9 +441,11 @@ Imager's custom-image option to a card of at least 128 MiB. By default the
 Pi stays in firmware mode. To try the native drivers (PL011 or mini UART
 console, SD card on the Arasan SDHCI), create an empty `NATIVE.ON` in the
 card's root; the banner then reads `Raspberry Pi 3 UART console, SD card`.
-In that mode the console is the serial UART on GPIO 14/15 only: HDMI and
-USB keyboards stop working once the firmware is left, so attach a serial
-adapter. If the card cannot be restarted after leaving the firmware, the
+In that mode the console is the serial UART on GPIO 14/15, the screen
+through the VideoCore mailbox framebuffer, and USB keyboards and disks
+through the kernel's own DWC2 driver (behind the board's LAN9514 hub, using
+split transactions; this is verified only on QEMU's `raspi3b`, which has no
+high-speed hub), so keep a serial adapter at hand. If the card cannot be restarted after leaving the firmware, the
 kernel prints `Boot disk did not restart after leaving firmware` and halts;
 delete `NATIVE.ON` to go back to firmware mode. **This has not been tested
 on a physical board.**

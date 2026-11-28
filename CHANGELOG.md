@@ -18,6 +18,9 @@ All notable changes to ARM DOS are recorded here. The format follows
 - Documentation: a command reference (`docs/COMMANDS.md`), an ARM BASIC
   guide (`docs/BASIC.md`), a programmer's guide (`docs/PROGRAMMING.md`),
   this changelog and a security policy (`SECURITY.md`).
+- A polled USB host stack for native mode: xHCI (PCI) and the Raspberry
+  Pi 3's DWC2, hubs, a USB keyboard as console input, and USB disks as a
+  drive letter (`make usb-test`).
 
 ### Changed
 
