@@ -26,6 +26,9 @@ efi_main:
     str x0, [x2]
     address x2, system_table
     str x1, [x2]
+    bl dbg_entry                // boot checkpoints (src/debug.S), if on
+    address x1, system_table
+    ldr x1, [x1]
     ldr x0, [x1, #96]            // EFI_BOOT_SERVICES
     address x2, boot_services
     str x0, [x2]
@@ -37,16 +40,23 @@ efi_main:
     mov x3, #0
     blr x4
     bl filesystem_init
+    bl dbg_mount
     bl drives_init
     bl search_init
     bl memory_init
     bl clock_init
     bl dos2_init
     bl env_init
+    bl dbg_check_flag           // \DEBUG.ON turns boot checkpoints on
     bl platform_go_native
+    address x0, dbg_msg_banner
+    bl dbg_mark
     address x0, banner
     bl puts
     address x0, plat_firmware_message
+.ifdef ROM_BUILD
+    address x0, plat_rom_firmware_message
+.endif
     adrp x1, platform_native
     ldr x1, [x1, :lo12:platform_native]
     cbz x1, 1f
@@ -55,22 +65,50 @@ efi_main:
     ldr x1, [x1, :lo12:plat_disk_kind]
     cbz x1, 1f
     address x0, plat_pi_message
+    cmp x1, #2
+    b.ne 1f
+    address x0, plat_rom_native_message
+    bl puts
+    adrp x0, plat_uart
+    ldr x0, [x0, :lo12:plat_uart]
+    bl plat_print_hex
+    address x0, plat_rom_native_end
 1:
     bl puts
+    adrp x1, platform_native
+    ldr x1, [x1, :lo12:platform_native]
+    cbz x1, 1f                  // firmware mode: nothing to report
+    address x0, mmu_banner
+    adrp x1, mmu_live
+    ldr x1, [x1, :lo12:mmu_live]
+    cbnz x1, 2f
+    address x0, mmu_off_banner
+2:
+    bl puts
+1:
     bl usb_boot                 // native mode: USB keyboard and disk
     bl fat_print_backend
     adrp x0, boot_read_only     // live system (CD/ISO): A: cannot be written,
     ldr x0, [x0, :lo12:boot_read_only]  // so the write self-test is skipped
     cbz x0, 2f
     address x0, live_message
+.ifdef ROM_BUILD
+    address x0, rom_message
+.endif
     bl puts
     b 3f
 2:
+    address x0, dbg_msg_selftest
+    bl dbg_mark
     bl selftest
     cbnz x0, boot_failed
 3:
+    address x0, dbg_msg_config
+    bl dbg_mark
     bl config_process
     bl usb_mount                // the USB disk after the DEVICE= drives
+    address x0, dbg_msg_command
+    bl dbg_mark
     address x0, config_shell_program
     ldr x0, [x0]
     cbz x0, 1f
@@ -610,6 +648,10 @@ delete_return:
 filesystem_init:
     frame
     str x19, [sp, #-16]!
+.ifdef ROM_BUILD
+    bl fat_mount_rom            // A: is the ROM disk; no firmware fallback
+    b fs_return
+.endif
     bl fat_mount
     cbz x0, fs_return
     address x19, boot_services
@@ -1187,6 +1229,7 @@ ctrl_c_mark: .asciz "^C"
 unknown_message: .asciz "Bad command or file name\r\n"
 help_message: .asciz "HELP VER ECHO CLS DIR TYPE DEL ERASE CD MD RD COPY REN DATE TIME VOL\r\nSET PATH PROMPT FOR SHIFT REM CALL GOTO IF PAUSE VERIFY BREAK CTTY CHCP TRUENAME\r\nSELFTEST EXIT. Native ARM64 EXE and BAT files; quote paths containing spaces.\r\nRedirection: < input, > output, >> append, | pipe. A: is the boot volume.\r\n"
 live_message: .asciz "Live system: drive A: is read-only, and files on RAM disks last until\r\npower-off. Run INSTALL to put ARM DOS on a writable disk.\r\n"
+rom_message: .asciz "ROM system: drive A: is built in and read-only; B: is a RAM disk whose\r\nfiles last until power-off.\r\n"
 version_message: .asciz "ARM DOS Version 4.00 (AArch64), MS-DOS 4.00 API\r\n"
 passed_message: .asciz "SELFTEST PASS: file/FCB APIs, directories/search, memory, clock, native processes.\r\n"
 failed_message: .asciz "SELFTEST FAIL\r\n"
@@ -1196,6 +1239,20 @@ root_path: .asciz "\\"
 write_filename: .asciz "\\ARMCHK.TMP"
 test_contents: .ascii "ARM64 FAT read\r\n"
 dos_string_message: .asciz "DOS string service OK\r\n$"
+
+.ifdef ROM_BUILD
+// The ROM disk (tools/romdisk.py): drive A:, a FAT12 image served from
+// memory by fat_mount_rom. The Makefile puts armdos-romdisk.img on the
+// include path.
+.section .rodata
+.balign 4096
+.global rom_disk
+rom_disk:
+.incbin "armdos-romdisk.img"
+.balign 512
+.global rom_disk_end
+rom_disk_end:
+.endif
 
 .section .bss
 .balign 16
@@ -1218,10 +1275,14 @@ selftest_saved_cwd: .skip 256
 .include "src/fat.S"
 .include "src/disks.S"
 .include "src/platform.S"
+.include "src/mmu.S"
 .include "src/sdhci.S"
 .include "src/usb.S"
 .include "src/xhci.S"
 .include "src/dwc2.S"
+.include "src/dbguart.S"
+.include "src/debug.S"
+.include "src/fbcon.S"
 .include "src/api_test.S"
 .include "src/search.S"
 

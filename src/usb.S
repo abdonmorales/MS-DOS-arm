@@ -1514,8 +1514,9 @@ usb_boot:
     bl xhci_init
     b 9f
 1:
-    ldv x0, plat_disk_kind      // the Raspberry Pi 3: its DWC2 OTG core
-    cmp x0, #1
+    ldv x0, plat_uart           // no PCI, UART in the BCM2837 peripheral
+    lsr x0, x0, #24             // window: a Raspberry Pi 3 and its DWC2
+    cmp x0, #0x3f
     b.ne 9f
     bl dwc2_init
 9:
