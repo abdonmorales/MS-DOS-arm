@@ -217,7 +217,7 @@ ARMDOS: debug output on (\DEBUG.ON)
 ARMDOS: console UART (ACPI SPCR or device tree) base=000000003f215040
 ARMDOS:   UART type (0 PL011, 1 mini UART/16550 32-bit, 2-3 16550 8-bit)=0000000000000001
 ARMDOS:   PCI ECAM (0: none, Raspberry Pi path)=0000000000000000
-ARMDOS: Pi 3: no \NATIVE.ON, staying on UEFI
+ARMDOS: Pi: no \NATIVE.ON, staying on UEFI
 ARMDOS: firmware mode (UEFI console and disk services)
 ARMDOS: platform ready, printing banner
 ```
@@ -225,10 +225,11 @@ ARMDOS: platform ready, printing banner
 With `NATIVE.ON`, after the ECAM line:
 
 ```
-ARMDOS: Pi 3: \NATIVE.ON found, going native
+ARMDOS: Pi: \NATIVE.ON found, going native
 ARMDOS: exit boot services
 ARMDOS: boot services exited, UART direct, vectors set, EL=0000000000000002
 ARMDOS: sdhci init
+ARMDOS: SD DMA mode (0 PIO, 1 SDMA, 2 ADMA2)=0000000000000000   (the Pi 3's Arasan advertises no DMA)
 ARMDOS: sdhci init ok, block addressed=0000000000000001   (1: SDHC/SDXC card, 0: SDSC up to 2 GB)
 ARMDOS: SD boot partition found, LBA=0000000000000800
 ARMDOS: platform ready, printing banner
@@ -240,7 +241,7 @@ ARMDOS: platform ready, printing banner
 | `FAT mount: native driver declined, firmware file system` | The FAT driver did not accept the card; native mode then cannot be used | Re-write the card with the image unchanged; report it |
 | `debug output on`, then `firmware mode` without a `console UART` line | No ACPI tables (the firmware is in Device Tree mode) | Firmware setup (*Esc*): Device Manager, Raspberry Pi Configuration, Advanced Configuration, System Table Selection: **ACPI** or **ACPI + Devicetree**. **(unverified)** |
 | `UART type ... 0000000000000000` with base `3f201000` | The firmware uses the PL011 on GPIO 14/15 | Fine as long as you see serial output; report it |
-| `Pi 3: no \NATIVE.ON` | Expected without `NATIVE.ON` | Add `NATIVE.ON` for the native test |
+| `Pi: no \NATIVE.ON` | Expected without `NATIVE.ON` | Add `NATIVE.ON` for the native test |
 | `exit boot services`, then nothing | Either `ExitBootServices` hung, or the direct UART writes do not reach the pins (wrong UART, mini UART clock changed) | Uncomment `core_freq=250`; report the `console UART` lines. Delete `NATIVE.ON` to get back to a working boot |
 | `boot services exited ...`, then nothing for over a minute | The SD driver is stuck (its waits have timeouts, so it should end in an error within seconds) | Report it; try another card |
 | `sdhci init err step=N` plus register dump, then `Boot disk did not restart after leaving firmware.` | The card did not initialise on the Arasan controller. Steps: 1 controller reset, 2 clock, 3 CMD0, 4 ACMD41 (card power-up), 5 CMD2/CMD3, 6 CMD7, 7 CMD16, 8 data clock | Try another card brand/size (an SDHC card of 4-32 GB is the safest); send the dump. Delete `NATIVE.ON` to boot in firmware mode |
@@ -259,7 +260,7 @@ bad line, so `Unrecognized command in CONFIG.SYS` / `Error in CONFIG.SYS line
 ```
 ARM DOS 4.0 for AArch64 (MS-DOS 4.0 compatible)
 Native ARM64 assembly. x86 programs do not run.
-Platform: native AArch64 kernel (firmware exited; Raspberry Pi 3 UART console, SD card)
+Platform: native AArch64 kernel (firmware exited; Raspberry Pi UART console, SD card)
 Storage: native FAT32 driver over the native SD card driver
 ...
 SELFTEST PASS: file/FCB APIs, directories/search, memory, clock, native processes.

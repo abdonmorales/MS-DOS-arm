@@ -176,7 +176,7 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `data/country/` | The MS-DOS 4.0 country tables (`MKCNTRY.ASM` data segment) that `COUNTRY.SYS` is built from |
 | `fixtures/` | Files copied onto the test disk image (batch files, `CONFIG.SYS`, `PRIMES.BAS`, ...) |
 | `tools/` | Image, ISO and PE32+ packagers, the QEMU launcher and the test drivers |
-| `tests/` | Host-side FAT tests and the bare-metal Pi 3 driver test |
+| `tests/` | Host-side FAT tests and the bare-metal Pi driver tests |
 | `images/` | Where `tools/fetch_release.py` puts release downloads (not committed; images are on the [Releases page](https://github.com/abdonmorales/MS-DOS-arm/releases/latest)) |
 | `.github/workflows/` | CI on every push and pull request, a nightly fuzz/validate run, and the tag-triggered Release build |
 | [ABI.md](ABI.md) | The native program ABI: every DOS function from 00h to 6Ch |
@@ -190,7 +190,8 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `make smoke` | Boots the test image in QEMU and checks about 330 console commands in native mode, then `fsck.fat` on the disk |
 | `make smoke-firmware` | The same checks with ACPI hidden, so the kernel stays in firmware mode |
 | `make fat-test` | Stress-tests `src/fat.S` on FAT12/16/32 images under `qemu-aarch64` (needs `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross`, `qemu-user`) |
-| `make pi-test` | The Pi 3 SD-card and UART drivers, bare metal on QEMU `raspi3b` |
+| `make pi-test` | The Pi SD-card (SDHCI) and UART drivers, bare metal on QEMU `raspi3b`, plus the driver's ADMA2/SDMA paths on QEMU `xlnx-zcu102` |
+| `make pi4-test` | The same driver on the Pi 4's EMMC2 on QEMU `raspi4b`; needs QEMU 9.0 or later (`QEMU_PI4=/path/to/qemu-system-aarch64`, default `.qemu/build/`), otherwise prints SKIP |
 | `make net-test` | virtio-net, the E1h packet driver and `TFTP.EXE` on QEMU user networking: GET from slirp's TFTP server (100 KiB, checked by hash), PUT, netascii and lost/duplicate packets against a small server in the test |
 | `make fb-test` | The framebuffer console: QEMU `virt` with `ramfb` and the Pi mailbox framebuffer on `raspi3b`, screens read back with `screendump` and decoded against the font |
 | `make iso-test` | Live boot as CD and USB stick, `INSTALL` to blank disks, a boot of the installed disk, and a reproducible ISO |
@@ -439,13 +440,19 @@ firmware](https://github.com/pftf/RPi3). Write it with Raspberry Pi
 Imager's custom-image option to a card of at least 128 MiB. By default the
 Pi stays in firmware mode. To try the native drivers (PL011 or mini UART
 console, SD card on the Arasan SDHCI), create an empty `NATIVE.ON` in the
-card's root; the banner then reads `Raspberry Pi 3 UART console, SD card`.
+card's root; the banner then reads `Raspberry Pi UART console, SD card`.
 In that mode the console is the serial UART on GPIO 14/15 only: HDMI and
 USB keyboards stop working once the firmware is left, so attach a serial
 adapter. If the card cannot be restarted after leaving the firmware, the
 kernel prints `Boot disk did not restart after leaving firmware` and halts;
 delete `NATIVE.ON` to go back to firmware mode. **This has not been tested
 on a physical board.**
+
+The same kernel also recognises a Pi 4 (SPCR UART at `FE2xxxxx`, a
+Cortex-A72 and a sane EMMC2 register block) and, with `NATIVE.ON`, drives
+its SD card on EMMC2 at 3.3 V default speed, with ADMA2/SDMA when the
+controller advertises it (PIO otherwise). There is no Pi 4 SD-card image
+target; this path has only run on QEMU's `raspi4b` (`make pi4-test`).
 First-boot checklist, serial wiring and debug checkpoints: [docs/PI3-BRINGUP.md](docs/PI3-BRINGUP.md).
 
 ## Native Apple Silicon boot
