@@ -8,6 +8,7 @@
 .equ DOS_MAX_FUNCTION, 0x6c
 .equ ARMDOS_DISK_FUNCTION, 0xe0  // ARM DOS extension: table slot 6Dh
 .equ ARMDOS_LAST_FUNCTION, 0xe4  // E0h-E4h fill slots 6Dh-71h
+.equ ARMDOS_SCREEN_FUNCTION, 0xe2 // ARM DOS extension: fbcon_dos_info
 .equ SDA_CRITICAL, 0
 .equ SDA_INDOS, 1
 .equ SDA_EXPLICIT, 2
@@ -75,6 +76,8 @@ dos_call_dispatch:
     ldp x29, x30, [sp], #16
     ret
 dos_call_extension:
+    cmp w8, #ARMDOS_SCREEN_FUNCTION
+    b.eq fbcon_dos_info
     sub w9, w8, #ARMDOS_DISK_FUNCTION
     cmp w9, #(ARMDOS_LAST_FUNCTION - ARMDOS_DISK_FUNCTION)
     b.hi dos_call_invalid
@@ -205,7 +208,7 @@ dos_table:
     dosfn dos_extended_open_append  // 6C
     dosfn disk_services             // E0 (ARM DOS disk services, slot 6Dh)
     dosfn dos_reserved_extension    // E1 (reserved)
-    dosfn dos_reserved_extension    // E2 (reserved)
+    dosfn dos_reserved_extension    // E2 (fbcon_dos_info, before the table)
     dosfn mode_services             // E3 (ARM DOS MODE device settings)
     dosfn print_services            // E4 (ARM DOS PRINT spooler)
 
