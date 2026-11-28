@@ -8,6 +8,7 @@
 .equ DOS_MAX_FUNCTION, 0x6c
 .equ ARMDOS_DISK_FUNCTION, 0xe0  // ARM DOS extension: table slot 6Dh
 .equ ARMDOS_LAST_FUNCTION, 0xe4  // E0h-E4h fill slots 6Dh-71h
+.equ ARMDOS_NET_FUNCTION, 0xe1   // ARM DOS extension: table slot 6Eh
 .equ ARMDOS_SCREEN_FUNCTION, 0xe2 // ARM DOS extension: fbcon_dos_info
 .equ SDA_CRITICAL, 0
 .equ SDA_INDOS, 1
@@ -207,12 +208,12 @@ dos_table:
     dosfn dos_null_function         // 6B
     dosfn dos_extended_open_append  // 6C
     dosfn disk_services             // E0 (ARM DOS disk services, slot 6Dh)
-    dosfn dos_reserved_extension    // E1 (reserved)
+    dosfn net_services              // E1 (ARM DOS packet driver, slot 6Eh)
     dosfn dos_reserved_extension    // E2 (fbcon_dos_info, before the table)
     dosfn mode_services             // E3 (ARM DOS MODE device settings)
     dosfn print_services            // E4 (ARM DOS PRINT spooler)
 
-// Extension numbers not (yet) implemented: as an unknown function.
+// A slot whose number is handled before the table: as an unknown function.
 dos_reserved_extension:
     mov x0, #1
     mov x1, #1
