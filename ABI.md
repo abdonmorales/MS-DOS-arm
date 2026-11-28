@@ -244,7 +244,14 @@ the program's context, then either resumes the program with every register
 1 (`4Dh` returns 0100h, ERRORLEVEL 0). A Ctrl-C that lands during a DOS call
 waits for the existing checks in that call or for the next such interrupt.
 With BREAK OFF only the DOS checks (console I/O) see Ctrl-C, as in DOS 4.0.
-Firmware mode and the Raspberry Pi 3 keep the polled console.
+Unlike DOS 4.0, with BREAK ON this also stops a program that reads Ctrl-C
+as data through `06h`/`07h`: such a program should turn BREAK off (`33h`)
+while it wants the key, or install a 23h handler that returns `x0=0`. A 23h
+handler must return (or end the program with `4Ch`); leaving it any other
+way, such as a longjmp back into the program, leaves the kernel counting a
+DOS call in progress, so asynchronous breaks and tick hooks stop for that
+program until it ends. Firmware mode, the Raspberry Pi 3 and the ROM builds
+(no ACPI MADT, so no interrupt controller is found) keep the polled console.
 
 ### Timer tick hooks
 
@@ -265,8 +272,8 @@ point, IRQs enabled; the only DOS call that may be in progress is that
 console read). A hook must return promptly, must not block or wait for
 console input, and must not make console-input DOS calls; file and device
 calls are allowed. Ticks that find no safe point are skipped, not queued
-(the tick count tells how many passed). In firmware mode and on the Pi 3
-nothing ticks and hooks are never called.
+(the tick count tells how many passed). In firmware mode, on the Pi 3 and
+in the ROM builds nothing ticks and hooks are never called.
 
 ### Open modes, sharing and locks
 
