@@ -48,8 +48,8 @@
 
 .section .text
 // E4h: x0 = subfunction.
-// 0 query: x0 = 1 installed, x2 = files queued, x3 = error flag (cleared),
-//   x4 = queue size.
+// 0 query: x1 = 1 to clear the error flag after reading it. x0 = 1
+//   installed, x2 = files queued, x3 = error flag, x4 = queue size.
 // 1 install: x1 = list device name, x2 = queue size (4-32), x3 = buffer
 //   size (512-16384).
 // 2 submit: x1 = full path.
@@ -84,7 +84,9 @@ print_query:
     ldr x0, [x9, #PS_INSTALLED]
     ldr x2, [x9, #PS_COUNT]
     ldr x3, [x9, #PS_ERROR]
+    cbz x1, 1f
     str xzr, [x9, #PS_ERROR]
+1:
     ldr x4, [x9, #PS_QUEUE_MAX]
     mov x1, #0
     ret
