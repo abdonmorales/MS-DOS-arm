@@ -53,8 +53,9 @@ registers allowed by AAPCS64. All structures are little endian.
 ## Dispatched functions
 
 Every number from `00h` to `6Ch` is dispatched (DISPATCH.ASM's table, in
-[src/dispatch.S](src/dispatch.S)), plus the ARM DOS extension `E0h`; other
-numbers above `6Ch` return error 1. A
+[src/dispatch.S](src/dispatch.S)), plus the ARM DOS extensions `E0h`, `E3h`
+and `E4h` (`E1h` and `E2h` are reserved); other numbers above `6Ch` return
+error 1. A
 failing call (`x1=1`) is recorded for `59h`. `tools/unit.py` checks that the
 binary's table matches this list.
 
@@ -145,6 +146,8 @@ binary's table matches this list.
 | `69h` | `x0` 0 get / 1 set, `x1` drive, `x2` 25-byte buffer | Media ID: u16 level 0, u32 serial, 11-byte label, 8-byte file system type (from the boot record) |
 | `6Ch` | `x0` path, `x1` open mode, `x2` attributes, `x3` action | Extended open/create; `x2` 1 opened, 2 created, 3 replaced |
 | `E0h` | `x0` subfunction 0–6 | ARM DOS extension: raw disk services for INSTALL (below) |
+| `E3h` | `x0` subfunction 0–5 | ARM DOS extension: MODE device settings (below) |
+| `E4h` | `x0` subfunction 0–5 | ARM DOS extension: PRINT spooler (below) |
 
 Date and time (`src/clock.S`): the clock is loaded from the real-time clock at
 boot, and `2Bh`/`2Dh` (so also `DATE`, `TIME` and `CLOCK$` writes) store it
@@ -187,12 +190,58 @@ with error 19. Other errors: 1 bad subfunction, 15 bad disk number or no
 drive letter left, 21 device error, 87 a range outside the disk, 4 no attach
 slot or volume left, 5 the range overlaps an attached one, 8 no sector cache.
 
+### MODE device settings (E3h, ARM DOS extension)
+
+What DOS kept in the BIOS data area and in MODE's resident INT 14h/17h
+code ([src/mode.S](src/mode.S)); `MODE.EXE` is the user. Settings last until
+restart. `x1` is the port counted from 0, `x2` the record.
+
+| `x0` | Arguments | Result |
+| --- | --- | --- |
+| 0, 1 | `x1` COM port 0–3, `x2` 16-byte record | Get / set: u32 baud, u8 parity (`N O E M S`), u8 data bits (5–8), u8 stop bits (1, 2, 3 = 1.5), u8 retry (`N E B R`), u8 flags (get only: 1 the port exists, 2 its hardware is programmed) |
+| 2, 3 | `x1` LPT port 0–2, `x2` 16-byte record | Get / set: u8 rerouted to COM 1–4 (0 none), u8 columns (80/132), u8 lines per inch (6/8), u8 retry |
+| 4, 5 | `x2` 32-byte record | Get / set CON: u16 columns, u16 lines, u16 rate, u16 delay, u16 prepared code page count (≤ 4), u16 code pages[4] |
+
+Baud rates are 110, 150, 300, 600, 1200, 2400, 4800, 9600, 19200, 38400,
+57600 and 115200. Setting COM1 (the console UART) in native mode on a PL011
+programs IBRD/FBRD/LCR_H (UARTCLK 24 MHz on QEMU `virt`, 48 MHz on the Pi
+3); elsewhere it is recorded. COM2–COM4 have no hardware. LPT1 is PRN: when
+it is rerouted to COM1 PRN output goes to the console UART ahead of any PRN
+driver; rerouted to COM2–COM4 it is not taken (a write returns 0 bytes).
+Errors: 1 bad subfunction, 87 a value outside these sets.
+
+### PRINT spooler (E4h, ARM DOS extension)
+
+The resident part of DOS's PRINT ([src/print.S](src/print.S)); `PRINT.EXE`
+is the user. The queue holds up to 32 full paths of at most 63 characters;
+entry 0 is the file being printed.
+
+| `x0` | Arguments | Result |
+| --- | --- | --- |
+| 0 | `x1` 1 to clear the error flag after reading it | `x0` 1 installed, `x2` files queued, `x3` error flag (the list device refused a byte), `x4` queue size |
+| 1 | `x1` device name, `x2` queue size 4–32, `x3` buffer 512–16384 | Install once (error 5 after that); error 2 if the name is not a character device |
+| 2 | `x1` full path | Queue a file; it must open now. Errors: 1 not installed, 8 queue full, 12 path too long, 2 a device or missing file, or the open's error |
+| 3 | `x1` full path, wildcards in its last component | Remove the matching files; `x0` how many (error 2 if none) |
+| 4 | None | Remove every file; `x0` how many |
+| 5 | `x1` index, `x2` 64-byte buffer | The queued path (error 18 past the end) |
+
+Engine contract for kernel code: `print_spool_poll` (global, no arguments,
+AAPCS64 callee-saved registers kept) sends at most 64 bytes from the
+spooler's buffer to the list device and returns; it never touches the file
+system, has its own reentrancy guard and returns at once when idle, so a
+timer interrupt may call it every tick (in firmware mode it only works from
+an idle point). `print_spool_idle` (global, clobbers `x0`–`x18`) opens,
+reads (`/B`-sized chunks) and closes queued files, then polls; the console
+input wait loop and the entry of every `dos_call` call it. Tabs expand to 8
+columns, ^Z ends a file, a form feed follows each file; a refused byte holds
+printing at that byte and sets the error flag.
+
 ### Devices
 
 `CON`, `AUX` (also `COM1`), `PRN` (also `LPT1`), `NUL` and `CLOCK$` open from
 any directory and with any extension, as in DOS. Handles 3 and 4 start as AUX
 and PRN. AUX shares the console UART; PRN output is discarded until a printer
-target is selected. `CLOCK$` reads and writes six bytes: u16 days since
+target is selected (`PRINTER.SYS`, or `MODE LPT1=COM1`). `CLOCK$` reads and writes six bytes: u16 days since
 1980-01-01, minutes, hours, hundredths, seconds. Raw console input ignores
 scan-only keys and uses ASCII line editing. Ctrl-C read from the console
 calls vector 23h if set (returning `x0=0` continues); otherwise it ends the
