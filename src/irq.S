@@ -168,7 +168,7 @@ irq_program_context:
     ldv x1, irq_kernel_depth
     cbnz x1, 9f
     ldr x2, [x0, #264]
-    address x3, efi_main        // the first byte of the kernel's text
+    address x3, __text_start    // the first byte of the kernel's text
     address x4, __image_end
     cmp x2, x3
     b.lo 1f
