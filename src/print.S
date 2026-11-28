@@ -117,6 +117,9 @@ print_install:
     mov x0, x19
     bl dev_lookup
     cbz x0, 8f
+    ldr x9, [x0, #DEV_ID]
+    cmp x9, #DEV_CLOCK          // CLOCK$ is no list device
+    b.eq 8f
     str x0, [x22, #PS_DEVICE]
     str x20, [x22, #PS_QUEUE_MAX]
     str x21, [x22, #PS_BUFSIZE]
@@ -145,6 +148,17 @@ print_submit:
     mov x0, #1
     cbz x9, 9f
     mov x0, x19
+    bl dev_lookup
+    mov x9, x0
+    mov x0, #2
+    cbnz x9, 9f                 // devices cannot be printed
+    // The true name now, so a relative path means the caller's directory.
+    mov x0, x19
+    address x1, print_scratch
+    bl dos_truename
+    cbnz x1, 9f
+    address x19, print_scratch
+    mov x0, x19
     bl strlen_k
     mov x9, x0
     mov x0, #12
@@ -155,11 +169,6 @@ print_submit:
     mov x0, #8                  // queue full
     cmp x9, x10
     b.hs 9f
-    mov x0, x19
-    bl dev_lookup
-    mov x9, x0
-    mov x0, #2
-    cbnz x9, 9f                 // devices cannot be printed
     mov x0, x19
     mov x1, #0
     bl dos_open
@@ -228,7 +237,11 @@ print_cancel:
     stp x19, x20, [sp, #-16]!
     stp x21, x22, [sp, #-16]!
     stp x23, x24, [sp, #-16]!
-    mov x19, x1
+    mov x0, x1
+    address x1, print_scratch
+    bl dos_truename
+    cbnz x1, 8f
+    address x19, print_scratch
     address x20, print_state
     mov w9, #1
     str w9, [x20, #PS_GUARD]
@@ -246,8 +259,11 @@ print_cancel:
     cbz x0, 5f
     add x22, x22, #1
     cbnz x21, 3f
-    // The current file: close it and say so on the printer.
+    // The current file: close it, and if it had started, say so on the
+    // printer.
+    ldr x24, [x20, #PS_FILE]
     bl print_drop_current
+    cbz x24, 3f
     address x0, print_canceled_head
     bl print_message
     mov x0, x23
@@ -286,6 +302,7 @@ print_cancel:
     mov x0, #2
     mov x1, #1
 7:
+8:
     ldp x23, x24, [sp], #16
     ldp x21, x22, [sp], #16
     ldp x19, x20, [sp], #16
@@ -313,8 +330,16 @@ print_path_match:
     b.hs 3f
     ldrb w12, [x19, x11]
     ldrb w13, [x20, x11]
-    bic w12, w12, #0x20         // the queue holds TRUENAME (upper case)
-    bic w13, w13, #0x20
+    sub w14, w12, #'a'          // fold a-z only
+    cmp w14, #25
+    b.hi 2f
+    sub w12, w12, #32
+2:
+    sub w14, w13, #'a'
+    cmp w14, #25
+    b.hi 21f
+    sub w13, w13, #32
+21:
     cmp w12, w13
     b.ne 8f
     add x11, x11, #1
@@ -322,6 +347,33 @@ print_path_match:
 3:
     mov x0, x21
     mov x1, x22
+    bl wildcard_match
+    cbnz x0, 9f
+    // "FOO.*" also names an extensionless FOO: try the name with a '.'.
+    mov x0, x22
+    bl strlen_k
+    cmp x0, #(PRINT_PATH - 2)
+    b.hs 8f
+    mov x9, x22
+41:
+    ldrb w10, [x9], #1
+    cbz w10, 42f
+    cmp w10, #'.'
+    b.eq 8f
+    b 41b
+42:
+    address x1, print_name_dot
+    mov x0, x22
+    bl copy_cstring
+    address x1, print_name_dot
+    mov x0, x22
+    bl strlen_k
+    address x1, print_name_dot
+    mov w10, #'.'
+    strb w10, [x1, x0]
+    add x0, x0, #1
+    strb wzr, [x1, x0]
+    mov x0, x21
     bl wildcard_match
     b 9f
 8:
@@ -378,16 +430,25 @@ print_close_object:
     unframe
 
 // x0 = text: appended to what goes to the printer before more file data.
+// What is already out is dropped from the front first; text that does not
+// fit is cut.
 print_message:
     address x9, print_state
     ldr x10, [x9, #PS_MSG_POS]
     ldr x11, [x9, #PS_MSG_LEN]
-    cmp x10, x11
-    b.lo 1f
-    mov x11, #0                 // drained: start again at the front
-    str xzr, [x9, #PS_MSG_POS]
-1:
     address x12, print_msg
+    mov x13, #0
+1:
+    cmp x10, x11                // move the unsent part to the front
+    b.hs 11f
+    ldrb w14, [x12, x10]
+    strb w14, [x12, x13]
+    add x10, x10, #1
+    add x13, x13, #1
+    b 1b
+11:
+    mov x11, x13
+    str xzr, [x9, #PS_MSG_POS]
 2:
     ldrb w13, [x0], #1
     cbz w13, 3f
@@ -702,4 +763,6 @@ print_read_error: .asciz " error reading file\r\n\f"
 print_state: .skip PS_SIZE
 print_paths: .skip PRINT_MAX_QUEUE * PRINT_PATH
 print_msg: .skip PRINT_MSG_SIZE
+print_scratch: .skip 128
+print_name_dot: .skip PRINT_PATH
 print_buffer: .skip PRINT_MAX_BUFFER

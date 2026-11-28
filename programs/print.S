@@ -62,6 +62,10 @@ main:
     ldrb w3, [x24, #3]
     cbz w3, bad_switch
     add x0, x24, #3
+    bl strlen
+    cmp x0, #63                 // device: 72-byte buffer
+    b.hi bad_switch
+    add x0, x24, #3
     mov x1, x20
     bl strcpy
     b 1b
