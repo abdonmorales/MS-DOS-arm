@@ -7,16 +7,20 @@
 // The queue holds up to 32 full paths (63 characters each); entry 0 is the
 // file being printed. The engine has two entry points:
 //
-// - print_spool_poll: sends at most PRINT_CHUNK bytes from the spooler's
-//   buffer to the list device and returns. It never touches the file
-//   system, keeps AAPCS64 callee-saved registers, has its own reentrancy
-//   guard and returns at once when there is nothing to print, so a timer
-//   interrupt can call it on every tick (in firmware mode it only runs from
-//   an idle point, since UEFI owns the console there).
+// - print_spool_poll, for the timer tick: sends at most PRINT_CHUNK
+//   buffered bytes and returns. It never touches the file system, keeps
+//   AAPCS64 callee-saved registers, has its own reentrancy guard and
+//   returns at once when there is nothing to print. From the tick it only
+//   writes the serial UART's registers itself (uart_raw_putc, never waiting
+//   for room): only when the list device is PRN rerouted to COM1 (MODE
+//   LPT1=COM1) in native mode. Any other list device (a DEVICE= driver such
+//   as PRINTER.SYS, CON, AUX...) may not be safe to enter from an
+//   interrupt, so then the tick leaves the work to the next idle point.
 // - print_spool_idle: called where DOS is idle and the file system is not in
 //   use (the console input wait loop and the entry of every DOS call made
 //   through dos_call). It opens, reads (in /B-sized chunks) and closes the
-//   queued files, then calls print_spool_poll.
+//   queued files, then sends a chunk through the list device's normal
+//   write path.
 //
 // Output: tabs are expanded to 8 columns, ^Z ends a file and a form feed
 // follows each file, as in DOS. A list device that takes no byte (LPT1
@@ -43,7 +47,6 @@
 .equ PS_EOF, 96
 .equ PS_ERROR, 104
 .equ PS_GUARD, 112
-.equ PS_IDLE, 116
 .equ PS_SIZE, 128
 
 .section .text
@@ -427,10 +430,8 @@ print_spool_idle:
     str w10, [x19, #PS_GUARD]
     bl print_refill
     str wzr, [x19, #PS_GUARD]
-    mov w10, #1
-    str w10, [x19, #PS_IDLE]
-    bl print_spool_poll
-    str wzr, [x19, #PS_IDLE]
+    mov x0, #1
+    bl print_drain
     ldp x19, x20, [sp], #16
     ldp x29, x30, [sp], #16
 9:
@@ -518,9 +519,12 @@ print_refill:
     unframe
 
 // ---------------------------------------------------------------------------
-// The output entry point (timer tick or idle): at most PRINT_CHUNK bytes.
+// The timer tick's entry point: at most PRINT_CHUNK bytes, raw UART only.
 .global print_spool_poll
 print_spool_poll:
+    mov x0, #0
+// x0 = 1 from an idle point (the device's write path), 0 from the tick.
+print_drain:
     adrp x9, print_state
     add x9, x9, :lo12:print_state
     ldr x10, [x9, #PS_COUNT]
@@ -529,16 +533,27 @@ print_spool_poll:
     cbz x10, 9f
     ldr w10, [x9, #PS_GUARD]
     cbnz w10, 9f
-    ldr w10, [x9, #PS_IDLE]
-    cbnz w10, 1f
+    cbnz x0, 1f
+    // The tick: only PRN rerouted to COM1, in native mode.
     adrp x10, platform_native
     ldr x10, [x10, :lo12:platform_native]
     cbz x10, 9f
+    adrp x10, mode_lpt_table
+    ldrb w10, [x10, :lo12:mode_lpt_table]
+    cmp w10, #1
+    b.ne 9f
+    ldr x10, [x9, #PS_DEVICE]
+    adrp x11, dev_objects
+    add x11, x11, :lo12:dev_objects
+    add x11, x11, #(DEV_PRN * DEV_OBJ_SIZE)
+    cmp x10, x11
+    b.ne 9f
 1:
     stp x29, x30, [sp, #-48]!
     mov x29, sp
     stp x19, x20, [sp, #16]
     stp x21, x22, [sp, #32]
+    mov x22, x0                 // 1 idle, 0 tick
     mov x19, x9
     mov w10, #1
     str w10, [x19, #PS_GUARD]
@@ -553,7 +568,7 @@ print_spool_poll:
     address x11, print_msg
     ldrb w0, [x11, x9]
     bl print_put
-    cbnz x0, 7f
+    cbnz x0, 6f
     ldr x9, [x19, #PS_MSG_POS]
     add x9, x9, #1
     str x9, [x19, #PS_MSG_POS]
@@ -569,7 +584,7 @@ print_spool_poll:
     cbz x9, 5f
     mov w0, #' '
     bl print_put
-    cbnz x0, 7f
+    cbnz x0, 6f
     ldr x9, [x19, #PS_TABS]
     sub x9, x9, #1
     str x9, [x19, #PS_TABS]
@@ -604,7 +619,7 @@ print_spool_poll:
 52:
     mov w0, w21
     bl print_put
-    cbnz x0, 7f
+    cbnz x0, 6f
     ldr x9, [x19, #PS_BUF_POS]
     add x9, x9, #1
     str x9, [x19, #PS_BUF_POS]
@@ -628,7 +643,9 @@ print_spool_poll:
 55:
     str x9, [x19, #PS_COL]
     b 2b
-7:
+6:
+    cmp x0, #2                  // the UART is busy: try at the next tick
+    b.eq 8f
     mov x9, #1                  // the device took nothing: hold and report
     str x9, [x19, #PS_ERROR]
 8:
@@ -639,8 +656,22 @@ print_spool_poll:
 9:
     ret
 
-// w0 = byte to the list device. Returns x0 = 0 sent, 1 not taken.
+// w0 = byte to the list device, x22 = 1 idle / 0 tick. Returns x0 = 0
+// sent, 1 not taken, 2 no room in the UART's FIFO now (tick only).
 print_put:
+    cbnz x22, 1f
+    mov x1, #1                  // the tick never waits
+    stp x29, x30, [sp, #-16]!
+    bl uart_raw_putc
+    ldp x29, x30, [sp], #16
+    lsl x0, x0, #1
+    cbnz x0, 2f
+    adrp x9, print_state
+    add x9, x9, :lo12:print_state
+    str xzr, [x9, #PS_ERROR]
+2:
+    ret
+1:
     frame
     sub sp, sp, #16
     strb w0, [sp]
