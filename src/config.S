@@ -486,6 +486,8 @@ config_device:
     str x0, [x22, #72]
     address x0, plat_poll_key
     str x0, [x22, #80]
+    address x0, tick_hook_register  // timer tick callbacks (src/irq.S)
+    str x0, [x22, #88]
     mov x0, x20
     bl skip_blanks
     mov x1, x0

@@ -392,11 +392,23 @@ dos_exec:
     ldrb w1, [x0, #SDA_INDOS]
     str x1, [x26, #856]
     strb wzr, [x0, #SDA_INDOS]  // the child runs outside DOS
+    address x0, irq_kernel_depth
+    ldr x21, [x0]               // the parent's DOS calls in progress
+    str xzr, [x0]               // the child starts outside any call
     mov x0, x25
     mov x1, x28
     add x2, x26, #704
     bl proc_call
     mov x24, x0
+    address x0, irq_kernel_depth    // however the child ended (x21 comes
+    str x21, [x0]                   // back from the proc_call context)
+    address x0, irq_hook_busy   // a hook the child's end cut short
+    str xzr, [x0]
+    address x0, irq_active      // a CPU exception or a break from an
+    ldr x0, [x0]                // interrupt unwinds with IRQs masked
+    cbz x0, 10f
+    msr daifclr, #2
+10:
     ldr x27, [x26, #848]        // 1 Ctrl-C, 3 stay resident
     cmp x27, #3
     b.eq 6f                     // 31h: the program and its memory stay

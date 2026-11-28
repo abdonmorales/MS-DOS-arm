@@ -1275,6 +1275,7 @@ selftest_saved_cwd: .skip 256
 .include "src/disks.S"
 .include "src/blk.S"
 .include "src/platform.S"
+.include "src/irq.S"
 .include "src/mmu.S"
 .include "src/sdhci.S"
 .include "src/vnet.S"
