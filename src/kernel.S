@@ -1277,6 +1277,7 @@ selftest_saved_cwd: .skip 256
 .include "src/el0.S"
 .include "src/usercheck.S"
 .include "src/sdhci.S"
+.include "src/vnet.S"
 .include "src/dbguart.S"
 .include "src/debug.S"
 .include "src/fbcon.S"
