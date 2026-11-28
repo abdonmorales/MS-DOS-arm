@@ -651,6 +651,10 @@ print_put:
     bl dev_write
     cmp x0, #1
     cset x0, ne
+    cbnz x0, 1f
+    address x9, print_state     // the device works again
+    str xzr, [x9, #PS_ERROR]
+1:
     add sp, sp, #16
     unframe
 
