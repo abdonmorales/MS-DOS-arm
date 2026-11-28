@@ -10,7 +10,8 @@
 //
 // The vectors in src/platform.S send entries 5 (IRQ, current EL, SP_ELx)
 // and 9 (IRQ from a lower EL) here before anything else in plat_exception.
-// The handler saves x0-x30, ELR and SPSR in a 288-byte frame:
+// The handler grows the vector's block into a 288-byte frame holding x0-x30,
+// ELR and SPSR:
 //   0..239 x0-x29, 240 x30, 248 ELR and 256 SPSR to return with,
 //   264 ELR and 272 SPSR as interrupted, 280 vector index.
 //
@@ -30,6 +31,7 @@
 // another DOS call and never nested.
 
 .equ IRQ_FRAME, 288
+.equ IRQ_VECTOR_BLOCK, 256      // what each vector in src/platform.S reserves
 .equ IRQ_HZ, 100
 .equ IRQ_RING, 256
 .equ IRQ_HOOKS, 4
@@ -40,12 +42,12 @@
 .section .text
 
 // ---------------------------------------------------------------------------
-// Entry: sp points to the vector's 64-byte block (x0/x1 at [sp]), x0 = the
-// vector index.
+// Entry: sp points to the vector's IRQ_VECTOR_BLOCK bytes (x0/x1 at [sp]),
+// x0 = the vector index.
 irq_entry:
-    sub sp, sp, #(IRQ_FRAME - 64)
+    sub sp, sp, #(IRQ_FRAME - IRQ_VECTOR_BLOCK)
     stp x2, x3, [sp, #16]
-    ldp x2, x3, [sp, #(IRQ_FRAME - 64)]
+    ldp x2, x3, [sp, #(IRQ_FRAME - IRQ_VECTOR_BLOCK)]
     stp x2, x3, [sp, #0]
     stp x4, x5, [sp, #32]
     stp x6, x7, [sp, #48]

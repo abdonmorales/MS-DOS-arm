@@ -1336,7 +1336,7 @@ vio_rw:
 plat_vectors:
 .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
 .balign 128
-    sub sp, sp, #256            // x0-x30, dumped by dbg_exception
+    sub sp, sp, #256            // x0-x30, dumped by dbg_exception (IRQ_VECTOR_BLOCK)
     stp x0, x1, [sp]
     mov x0, #\n
     b plat_exception
