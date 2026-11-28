@@ -114,6 +114,7 @@ exec_read_image:
     cbnz x1, exec_free_error
     mov x23, x0                 // image base
 12:
+    mov x0, x23                 // zero the destination (overlay too)
     ldr x1, [x26, #24]
     bl fat_zero_bytes
     ldr x2, [x26, #32]
@@ -307,6 +308,7 @@ dos_exec:
     ldv x0, cur_el0
     cbnz x0, 1f
     mov x0, x22
+    ldr x1, [x26, #872]
     bl el0_image_wants_el1
     cbnz x0, 2f
 1:
@@ -387,6 +389,15 @@ dos_exec:
     str x1, [x26, #832]
     ldr x1, [x0, #0x24 * 8]
     str x1, [x26, #840]
+    // A kernel-access parent's 22h-24h handlers are EL1 code: a protected
+    // child starts without them (the parent's come back at its exit).
+    cbz x21, 6f
+    ldv x1, cur_el0
+    cbnz x1, 6f
+    str xzr, [x0, #0x22 * 8]
+    str xzr, [x0, #0x23 * 8]
+    str xzr, [x0, #0x24 * 8]
+6:
     address x0, dos_psp_override
     ldr x1, [x0]
     str x1, [x26, #816]
@@ -501,13 +512,6 @@ exec_return:
 
 // 31h: x0 = exit code, x1 = bytes to keep (the whole image stays resident
 // with every block the program allocated; open files are still closed).
-exec_el0_no_memory:
-    mov x0, x22
-    bl dos_free
-    mov x0, #8
-    mov x1, #1
-    b exec_return
-
 dos_keep_process:
     frame
     address x2, process_frames
@@ -541,6 +545,13 @@ dos_get_exit_code:
     str xzr, [x2]
     mov x1, #0
     ret
+
+exec_el0_no_memory:
+    mov x0, x22
+    bl dos_free
+    mov x0, #8
+    mov x1, #1
+    b exec_return
 
 // x0 = entry, x1 = descriptor, x2 = 112-byte context, x3 = EL0 stack
 // pointer (0 runs the program at EL1). Calls the program; returns its x0,

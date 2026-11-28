@@ -41,6 +41,7 @@ dos_call_dispatch:
     ldp x2, x3, [sp, #16]
     ldp x0, x1, [sp], #64
 1:
+dos_call_table:
     adr x9, dos_table
     ldrsw x10, [x9, w8, uxtw #2]
     add x10, x9, x10
@@ -54,6 +55,18 @@ dos_call_dispatch:
 2:
     ldp x29, x30, [sp], #16
     ret
+// The same for protected programs: el0_dos_call already polled for Ctrl-C
+// before it checked the arguments, so no handler may run in between.
+dos_call_el0:
+    cmp w8, #DOS_MAX_FUNCTION
+    b.ls 1f
+    cmp w8, #ARMDOS_DISK_FUNCTION
+    b.ne dos_call_invalid
+    mov w8, #(DOS_MAX_FUNCTION + 1)
+1:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    b dos_call_table
 dos_call_extension:
     cmp w8, #ARMDOS_SCREEN_FUNCTION
     b.eq fbcon_dos_info

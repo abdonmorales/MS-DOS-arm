@@ -55,8 +55,8 @@ JOIN, LABEL, MEM, RECOVER, RESTORE, SUBST, SYS, DOSTEST. Drivers loaded by
 Trade-offs: protection is between the kernel and programs, not between
 programs (all protected programs share the user mapping, and a resident
 program's memory stays reachable, as in DOS); protected memory is readable,
-writable and executable; a DTA or vector handler that the program frees
-later is not re-checked; each DOS call costs one exception round trip.
+writable and executable; a DTA, `50h` descriptor or vector handler that the
+program frees later is not re-checked; each DOS call costs one exception round trip.
 
 Version 2 (this document) drops UEFI from the program interface: the kernel
 loads programs itself and passes the descriptor directly.

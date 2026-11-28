@@ -83,6 +83,12 @@ el0_dos_call:
     cmp x10, #6                 // 5D06h swappable data area
     b.eq el0_refuse
 1:
+    // BREAK ON: poll for Ctrl-C (and run the program's 23h handler) before
+    // the arguments are checked, never between the check and their use.
+    ldv x9, dos_break_flag
+    cbz x9, 11f
+    bl ctrl_c_poll
+11:
     mov x0, sp
     bl user_check_args
     cbnz x0, el0_bad_pointer
@@ -91,38 +97,44 @@ el0_dos_call:
     ldp x4, x5, [sp, #32]
     ldp x6, x7, [sp, #48]
     ldr x8, [sp, #64]
-    bl dos_call
+    mov x19, x0                 // the arguments, for the fixups below
+    mov x20, x3                 // (callee-saved: survive dos_call)
+    and w21, w8, #0xff
+    bl dos_call_el0
     stp x0, x1, [sp]
     stp x2, x3, [sp, #16]
     stp x4, x5, [sp, #32]
     cbnz x1, el0_resume
     // Results that point into the kernel get a copy in the process block.
-    ldr w9, [sp, #64]
-    and w9, w9, #0xff
-    cmp w9, #0x1f
+    cmp w21, #0x1f
     b.eq 2f
-    cmp w9, #0x32
+    cmp w21, #0x32
     b.eq 2f
-    cmp w9, #0x1b
+    cmp w21, #0x1b
     b.eq 3f
-    cmp w9, #0x1c
+    cmp w21, #0x1c
     b.eq 3f
-    cmp w9, #0x63
+    cmp w21, #0x63
     b.eq 4f
-    cmp w9, #0x65
+    cmp w21, #0x65
     b.eq 6f
+    cmp w21, #0x34
+    b.eq 7f
+    cmp w21, #0x51
+    b.eq 8f
+    cmp w21, #0x62
+    b.eq 8f
     b el0_resume
 6:
-    // 65h table ids store a u64 table pointer at buffer + 1.
-    ldr x3, [sp, #24]           // x3 buffer (unchanged by the call)
-    ldrb w0, [x3]               // id written by the kernel
-    cmp w0, #2
+    // 65h ids 02h and 04h-07h store a u64 table pointer at buffer + 1.
+    and x19, x19, #0xff
+    cmp x19, #2
     b.lo el0_resume
-    cmp w0, #7
+    cmp x19, #7
     b.hi el0_resume
-    cmp w0, #3
+    cmp x19, #3
     b.eq el0_resume
-    ldur x0, [x3, #1]           // kernel table: u16 length, then data
+    ldur x0, [x20, #1]          // kernel table: u16 length, then data
     ldrh w2, [x0]
     add x2, x2, #2
     mov x4, #768
@@ -130,8 +142,34 @@ el0_dos_call:
     csel x2, x2, x4, ls
     ldv x1, el0_page
     add x1, x1, #(EL0_SCRATCH + 256)
-    stur x1, [x3, #1]
+    stur x1, [x20, #1]
     bl copy_bytes
+    b el0_resume
+7:
+    // 34h: x0 InDOS byte, x2 critical-error byte (kernel addresses).
+    ldv x1, el0_page
+    add x1, x1, #(EL0_SCRATCH + 96)
+    ldr x0, [sp]
+    ldrb w2, [x0]
+    strb w2, [x1]
+    str x1, [sp]
+    ldr x0, [sp, #16]
+    ldrb w2, [x0]
+    strb w2, [x1, #1]
+    add x1, x1, #1
+    str x1, [sp, #16]
+    b el0_resume
+8:
+    // 51h/62h: the running program's own descriptor, not the kernel copy.
+    ldv x0, process_frames
+    add x0, x0, #328
+    ldr x1, [sp]
+    cmp x0, x1
+    b.ne el0_resume
+    ldv x1, el0_page
+    add x1, x1, #EL0_DESC
+    str x1, [sp]
+    str x1, [sp, #16]           // also returned in x2
     b el0_resume
 2:
     ldr x0, [sp]                // drive parameter block: 64 bytes
@@ -146,6 +184,7 @@ el0_dos_call:
     str x1, [sp, #40]
     b el0_resume
 4:
+    cbnz x19, el0_resume        // 63h: only subfunction 0 returns a table
     ldr x0, [sp]                // DBCS lead-byte table: 32 bytes
     mov x2, #32
 5:
@@ -241,9 +280,15 @@ el0_grant:
 // Returns x0 = 1 for kernel access (EL1), 0 for a protected program.
 el0_image_wants_el1:
     ldr w2, [x0, #60]
+    add x3, x2, #132            // LoaderFlags must lie inside the image
+    cmp x3, x1
+    b.hi 1f
     add x2, x0, x2
     ldr w2, [x2, #(24 + 104)]   // optional header LoaderFlags
     and x0, x2, #1
+    ret
+1:
+    mov x0, #0                  // malformed: protected
     ret
 
 // Set up the process block of a protected child. x0 = block (owned by the
