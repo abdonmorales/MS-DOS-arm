@@ -36,6 +36,264 @@ def check_filesystem(image):
     print('PASS: fsck.fat clean after the session; mtools reads native long names.')
 
 
+# ---------------------------------------------------------------------------
+# Multi-disk checks (native block layer, src/blk.S): a second session boots
+# with three more virtio-blk disks: an MBR disk with two FAT partitions, a
+# GPT disk with one Basic Data FAT partition, and a blank disk for INSTALL.
+MIB = 1 << 20
+
+
+def fat_partition(path, sectors, label, files, fat=None):
+    """A FAT file system image of `sectors` 512-byte sectors holding files."""
+    path.unlink(missing_ok=True)
+    cmd = ['mkfs.fat', '-C', '-n', label, '-i', '12345678']
+    if fat:
+        cmd += ['-F', str(fat)]
+    subprocess.run(cmd + [str(path), str(sectors // 2)], check=True, capture_output=True)
+    env = dict(os.environ, MTOOLS_SKIP_CHECK='1')
+    for name, data in files.items():
+        source = path.with_name('src-' + name)
+        source.write_bytes(data)
+        subprocess.run(['mcopy', '-i', str(path), str(source), '::/' + name],
+                       check=True, env=env)
+    return path.read_bytes()
+
+
+def mbr_entry(kind, start, sectors):
+    return struct.pack('<B3sB3sII', 0, b'\xfe\xff\xff', kind, b'\xfe\xff\xff', start, sectors)
+
+
+def make_mbr_disk(path, size, partitions):
+    """partitions: (type, start sector, file system image bytes)."""
+    disk = bytearray(size)
+    table = b''.join(mbr_entry(kind, start, len(data) // 512) for kind, start, data in partitions)
+    disk[446:446 + len(table)] = table
+    disk[510:512] = b'\x55\xaa'
+    for _, start, data in partitions:
+        disk[start * 512:start * 512 + len(data)] = data
+    path.write_bytes(disk)
+
+
+def make_gpt_disk(path, size, start, data):
+    import uuid
+    import zlib
+    sectors = size // 512
+    disk = bytearray(size)
+    disk[446:462] = mbr_entry(0xee, 1, min(sectors - 1, 0xffffffff))
+    disk[510:512] = b'\x55\xaa'
+    entry = bytearray(128)
+    entry[0:16] = uuid.UUID('ebd0a0a2-b9e5-4433-87c0-68b6b72699c7').bytes_le
+    entry[16:32] = uuid.UUID('6e1c5b2a-0d6f-4c1e-9a3b-2f1d4c5b6a7e').bytes_le
+    struct.pack_into('<QQ', entry, 32, start, start + len(data) // 512 - 1)
+    entry[56:56 + 8] = 'ARMDOS'.encode('utf-16-le')[:8]
+    entries = bytes(entry) + bytes(127 * 128)
+    disk[1024:1024 + len(entries)] = entries
+    header = bytearray(92)
+    struct.pack_into('<8sIIIIQQQQ16sQIII', header, 0, b'EFI PART', 0x10000, 92, 0, 0,
+                     1, sectors - 1, 34, sectors - 34,
+                     uuid.UUID('11111111-2222-3333-4444-555555555555').bytes_le,
+                     2, 128, 128, zlib.crc32(entries))
+    struct.pack_into('<I', header, 16, zlib.crc32(header))
+    disk[512:512 + 92] = header
+    disk[start * 512:start * 512 + len(data)] = data
+    path.write_bytes(disk)
+
+
+def check_partition(image, start, sectors, label, files=()):
+    """fsck.fat a partition of a disk image and read files back with mtools."""
+    part = image.with_name(image.stem + f'-{start}.part')
+    with image.open('rb') as disk:
+        disk.seek(start * 512)
+        part.write_bytes(disk.read(sectors * 512))
+    fsck = subprocess.run(['fsck.fat', '-n', str(part)], capture_output=True, text=True)
+    if fsck.returncode:
+        raise RuntimeError(f'fsck.fat {label}:\n' + fsck.stdout + fsck.stderr)
+    env = dict(os.environ, MTOOLS_SKIP_CHECK='1')
+    for name, data in files:
+        got = subprocess.run(['mtype', '-i', str(part), '::/' + name],
+                             capture_output=True, env=env)
+        if got.returncode or got.stdout != data:
+            raise RuntimeError(f'{label}: {name} has the wrong contents')
+
+
+def make_ebr_chain(disk, base, logicals):
+    """Logical drives (type, start relative to base, image) in an extended
+    partition at sector `base`; each EBR sits one MiB before its drive."""
+    for index, (kind, start, data) in enumerate(logicals):
+        ebr = start - 2048
+        entries = mbr_entry(kind, 2048, len(data) // 512)
+        if index + 1 < len(logicals):
+            nxt = logicals[index + 1][1] - 2048
+            entries += mbr_entry(0x05, nxt, len(logicals[index + 1][2]) // 512 + 2048)
+        offset = (base + ebr) * 512
+        disk[offset + 446:offset + 446 + len(entries)] = entries
+        disk[offset + 510:offset + 512] = b'\x55\xaa'
+        disk[(base + start) * 512:(base + start) * 512 + len(data)] = data
+
+
+def multidisk_session(args, directory, image):
+    directory = Path(directory)
+    hello = b'hello from disk one\r\n'
+    second = b'second partition\r\n'
+    # The boot disk grows by 16 MiB holding a second partition (type 0Eh).
+    boot = bytearray(image.read_bytes())
+    extra = fat_partition(directory / 'b2.fs', 32768 - 2048, 'BOOTP2', {'BOOT2.TXT': b'boot two\r\n'}, 16)
+    boot_start = len(boot) // 512 + 2048
+    boot += bytes(16 * MIB)
+    boot[462:478] = mbr_entry(0x0e, boot_start, len(extra) // 512)
+    boot[boot_start * 512:boot_start * 512 + len(extra)] = extra
+    image = directory / 'boot2.img'
+    image.write_bytes(boot)
+    disk1 = directory / 'disk1.img'
+    make_mbr_disk(disk1, 64 * MIB, [
+        (0x06, 2048, fat_partition(directory / 'p1.fs', 32768, 'DISK1P1', {'HELLO.TXT': hello}, 16)),
+        (0x01, 2048 + 32768, fat_partition(directory / 'p2.fs', 8192, 'DISK1P2', {'P2.TXT': second}, 12)),
+    ])
+    ext_base = 2048 + 32768 + 8192
+    logical = fat_partition(directory / 'l5.fs', 8192, 'LOGICAL5', {'L5.TXT': b'logical\r\n'}, 12)
+    disk = bytearray(disk1.read_bytes())
+    disk[478:494] = mbr_entry(0x0f, ext_base, 64 * MIB // 512 - ext_base)
+    make_ebr_chain(disk, ext_base, [(0x0e, 2048, logical)])
+    disk1.write_bytes(disk)
+    disk2 = directory / 'disk2.img'
+    make_gpt_disk(disk2, 24 * MIB, 2048,
+                  fat_partition(directory / 'g1.fs', 20480, 'GPTDISK', {'GPT.TXT': b'gpt ok\r\n'}, 12))
+    blank = directory / 'blank.img'
+    with blank.open('wb') as f:
+        f.truncate(64 * MIB)
+    # A corrupt table must mount nothing and not hang: entries off the disk,
+    # an overflowing length, an EBR chain that links to itself.
+    corrupt = directory / 'corrupt.img'
+    bad = bytearray(8 * MIB)
+    bad[446:510] = (mbr_entry(0x06, 0xfffffff0, 0x100) + mbr_entry(0x0c, 2048, 0xffffffff) +
+                    mbr_entry(0x05, 4096, 8192) + mbr_entry(0x0b, 8192, 0))
+    bad[510:512] = b'\x55\xaa'
+    ebr = 4096 * 512
+    bad[ebr + 446:ebr + 478] = mbr_entry(0x06, 0xffffff00, 0x1000) + mbr_entry(0x05, 0, 8192)
+    bad[ebr + 510:ebr + 512] = b'\x55\xaa'
+    corrupt.write_bytes(bad)
+    # A GPT whose entry array lies past the end of the disk, with an entry
+    # count far over the 128 read.
+    badgpt = directory / 'badgpt.img'
+    bad = bytearray(8 * MIB)
+    bad[446:462] = mbr_entry(0xee, 1, 8 * MIB // 512 - 1)
+    bad[510:512] = b'\x55\xaa'
+    struct.pack_into('<8sIIIIQQQQ16sQIII', bad, 512, b'EFI PART', 0x10000, 92, 0, 0,
+                     1, 16383, 34, 16000, bytes(16), 16380, 0xffffffff, 128, 0)
+    badgpt.write_bytes(bad)
+    drives = []
+    for index, path in enumerate([image, disk1, disk2, blank, corrupt, badgpt]):
+        drives += ['-drive', f'file={path},format=raw,if=none,id=d{index}',
+                   '-device', f'virtio-blk-pci,drive=d{index}']
+    cmd = [args.qemu, '-machine', 'virt', '-cpu', 'cortex-a72', '-m', '256',
+           '-bios', str(args.firmware), *drives, '-nographic', '-monitor', 'none',
+           '-net', 'none', '-no-reboot', '-boot', 'menu=on,splash-time=0']
+    process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT)
+    output = bytearray()
+    selector = selectors.DefaultSelector()
+    selector.register(process.stdout, selectors.EVENT_READ)
+
+    def until(expected):
+        deadline = time.monotonic() + args.timeout
+        mark = len(output)
+        while time.monotonic() < deadline:
+            for key, _ in selector.select(timeout=0.1):
+                chunk = os.read(key.fileobj.fileno(), 8192)
+                if not chunk:
+                    raise RuntimeError('QEMU exited (multi-disk session)')
+                output.extend(chunk)
+            cleaned = re.sub(rb'\x1b\[[0-9;=?]*[A-Za-z]', b'', output[mark:])
+            if expected in cleaned:
+                return cleaned.replace(b'\r', b'')
+            if b'CPU exception' in cleaned or b'Synchronous Exception' in cleaned:
+                time.sleep(0.3)
+                for key, _ in selector.select(timeout=0.2):
+                    output.extend(os.read(key.fileobj.fileno(), 8192))
+                raise RuntimeError('Fault in the multi-disk session: ' +
+                                   output[-400:].decode(errors='replace'))
+        raise RuntimeError('Timed out waiting for ' + repr(expected) + ' (multi-disk session)')
+
+    checks = 0
+
+    def command(line, expected=b'', prompt=b'A:\\>'):
+        nonlocal checks
+        process.stdin.write(line.encode() + b'\r')
+        process.stdin.flush()
+        text = until(prompt)
+        if expected not in text:
+            raise RuntimeError('Incorrect output for ' + line + ' (multi-disk session)')
+        checks += 1
+        return text
+
+    try:
+        text = until(b'A:\\>')
+        for expected in [b'Drive C: is disk 0, partition 2', b'Drive D: is disk 1, partition 1',
+                         b'Drive E: is disk 1, partition 2', b'Drive F: is disk 1, partition 5',
+                         b'Drive G: is disk 2, partition 1']:
+            if expected not in text:
+                raise RuntimeError('Not mounted at boot: ' + expected.decode())
+        if b'is disk 4' in text or b'is disk 5' in text:
+            raise RuntimeError('A corrupt partition table was mounted')
+        checks += 1
+        command('type c:\\BOOT2.TXT', b'boot two')
+        command('dir d:', b'HELLO    TXT')
+        command('vol e:', b'Volume in drive E is DISK1P2')
+        command('type e:\\P2.TXT', second.replace(b'\r', b''))
+        command('type f:\\L5.TXT', b'logical')
+        command('dir g:', b'GPT      TXT')
+        command('copy d:\\HELLO.TXT g:\\', b'1 File(s) copied')
+        command('type g:\\HELLO.TXT', b'hello from disk one')
+        command('md d:\\NEWDIR')
+        command('copy ARMTEST.TXT d:\\NEWDIR\\X.TXT', b'1 File(s) copied')
+        command('copy g:\\GPT.TXT e:\\', b'1 File(s) copied')
+        command('copy f:\\L5.TXT c:\\', b'1 File(s) copied')
+        command('d:', prompt=b'D:\\>')
+        command('dir', b'NEWDIR', prompt=b'D:\\>')
+        command('a:')
+        for drive in 'cd':
+            text = command(f'chkdsk {drive}:', b'bytes total disk space')
+            if b'rror' in text or b'lost' in text:
+                raise RuntimeError(f'CHKDSK {drive.upper()}: found problems')
+        command('chkdsk g:', b'bytes total disk space')
+        # INSTALL natively: disk 3 is the blank one (E0h offers disks 1-3).
+        text = command('install 3 /y', b'ARM DOS is installed on disk 3')
+        found = re.search(rb'Formatting drive ([A-Z]):', text)
+        if not found:
+            raise RuntimeError('INSTALL did not name the new drive')
+        letter = found.group(1).decode()
+        command(f'dir {letter}:\\EFI\\BOOT', b'BOOTAA64 EFI')
+        command(f'type {letter}:\\ARMTEST.TXT', b'ARM64 FAT read')
+        # Disk 1's volumes are drives C: and D:: INSTALL must not wipe it.
+        command('install 1 /y', b'part of it is already a drive')
+    finally:
+        selector.close()
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        if args.log:
+            args.log.with_name(args.log.stem + '-disks.log').write_bytes(output)
+    check_partition(image, boot_start, len(extra) // 512, 'boot disk partition 2',
+                    [('L5.TXT', b'logical\r\n')])
+    check_partition(disk1, ext_base + 2048, 8192, 'disk 1 logical drive', [('L5.TXT', b'logical\r\n')])
+    check_partition(disk1, 2048, 32768, 'disk 1 partition 1',
+                    [('HELLO.TXT', hello), ('NEWDIR/X.TXT', b'ARM64 FAT read\r\n')])
+    check_partition(disk1, 2048 + 32768, 8192, 'disk 1 partition 2', [('GPT.TXT', b'gpt ok\r\n')])
+    check_partition(disk2, 2048, 20480, 'GPT disk', [('HELLO.TXT', hello)])
+    mbr = blank.read_bytes()[:512]
+    kind, start, sectors = mbr[446 + 4], *struct.unpack_from('<II', mbr, 446 + 8)
+    if mbr[510:512] != b'\x55\xaa' or kind != 0xef:
+        raise RuntimeError('INSTALL wrote no MBR partition')
+    check_partition(blank, start, sectors, 'installed disk',
+                    [('ARMTEST.TXT', b'ARM64 FAT read\r\n')])
+    print(f'PASS: multi-disk session (C:-G: on the boot disk and two more disks, MBR, EBR and GPT, native INSTALL '
+          f'to drive {letter}:), {checks} checks; fsck.fat clean on every volume.')
+# End of the multi-disk checks.
+# ---------------------------------------------------------------------------
+
 # ---- RTC persistence helpers (workstream: DATE/TIME persistence) ----
 # QEMU starts with a known RTC; DATE/TIME must show it at boot. Later the test
 # sets a new date and time, resets the guest through QMP (the PL031 keeps its
@@ -93,6 +351,11 @@ def main():
     parser.add_argument('--log', type=Path)
     parser.add_argument('--mode', choices=['native', 'firmware'], default='native',
                         help='firmware: boot without ACPI so the kernel must stay on UEFI')
+    parser.add_argument('--el2', action='store_true',
+                        help='start the firmware (and so the kernel) at EL2; '
+                             'native mode must drop to EL1 for its own page tables')
+    parser.add_argument('--no-disks', action='store_true',
+                        help='skip the multi-disk session (native mode)')
     args = parser.parse_args()
     output = bytearray()
     with tempfile.TemporaryDirectory(prefix='arm64-smoke-') as directory:
@@ -100,6 +363,8 @@ def main():
         shutil.copyfile(args.image, image)
         qmp_socket = Path(directory) / 'qmp.sock'
         machine = 'virt' if args.mode == 'native' else 'virt,acpi=off'
+        if args.el2:
+            machine += ',virtualization=on'
         cmd = [args.qemu, '-machine', machine, '-cpu', 'cortex-a72', '-m', '256',
                '-bios', str(args.firmware), '-drive',
                f'file={image},format=raw,if=none,id=dos',
@@ -205,8 +470,28 @@ def main():
                 raise RuntimeError('Buffered DOS console input/editing failed')
             checks += 1
             if args.mode == 'native':   # firmware mode keeps UEFI's vectors
+                if b'Memory protection: kernel code read-only' not in text:
+                    raise RuntimeError('Native mode did not enable memory protection')
                 command('native fault', b'Program terminated by CPU exception.')
                 command('el', b'code:1')
+                # Memory protection: each fault is described, ends only the
+                # program (type 2) and COMMAND keeps running. NATIVE.EXE is a
+                # protected (EL0) program: kernel memory, including a block
+                # it gave back with 49h, is out of its reach, directly or
+                # through a DOS call.
+                for tail, message in ((b'faultw', b'write to read-only or protected memory'),
+                                      (b'faultn', b'null pointer reference'),
+                                      (b'faultx', b'execution of non-executable memory'),
+                                      (b'faultr', b'read of protected memory'),
+                                      (b'faultp', b'invalid pointer passed to DOS function 09h')):
+                    out = command('native ' + tail.decode(), b'Program terminated by CPU exception.')
+                    if b'Protection fault: ' + message not in out:
+                        raise RuntimeError('Wrong fault report for native ' + tail.decode())
+                    command('el', b'code:1')
+            # 10,000 DOS calls from EL0: el0_sync halts the machine if an
+            # SVC finds the kernel stack anywhere but where the program
+            # was entered.
+            command('native svc', b'Native AArch64 program OK')
             command('dostest', b'DOSTEST PASS')
             process.stdin.write(b'dostest ctrlc\r')
             process.stdin.flush()
@@ -253,6 +538,8 @@ def main():
             command('del CAT2.TXT')
             # 0Dh/68h with read-only handles; DOS error codes 2 vs 3.
             command('native disk', b'Native AArch64 program OK')
+            # No NIC here (-net none), and none in firmware mode: E1h says so.
+            command('tftp -i 10.0.2.2 GET X', b'No network: the packet driver (E1h)')
             command('echo 50% done', b'\n50% done\n')
             command('cd NOSUCH', b'File/device error.')
             command('el', b'code:3')
@@ -583,6 +870,146 @@ def main():
             command('chcp', b'Active code page: 850')
             command('chcp 865', b'Invalid code page')
             command('chcp 437')
+            # ---- MODE and PRINT (kernel extensions E3h/E4h) ----
+            # PRN shares the console UART (PRINTER.SYS /AUX, or LPT1=COM1),
+            # so printed bytes show up in this console output.
+            text = command('mode', b'Status for device CON:\n----------------------\nCOLUMNS=80')
+            for expected in (b'Status for device LPT3:', b'LPT1: not rerouted',
+                             b'Status for device COM1:\n-----------------------\nBAUD=115200\n'
+                             b'PARITY=N\nDATA=8\nSTOP=1\nRETRY=NONE',
+                             b'Status for device COM4:', b'Active code page for device CON is 437'):
+                if expected not in text:
+                    raise RuntimeError('MODE status lacks ' + repr(expected))
+            command('mode com1 96', b'COM1: 9600,e,7,1,-')
+            command('mode com1:19200,n,8,1,p', b'COM1: 19200,n,8,1,b')
+            command('mode com1 /status', b'BAUD=19200\nPARITY=N\nDATA=8\nSTOP=1\nRETRY=B')
+            command('mode com1 1234', b'Invalid baud rate specified')
+            command('mode com1 96,x', b'Invalid parameter - X')
+            command('mode com1 parity=n', b'Baud rate required')
+            command('mode com5 96', b'Illegal device name - COM5')
+            command('mode com1: baud=115200 parity=n data=8 stop=1 retry=none',
+                    b'COM1: 115200,n,8,1,-')
+            command('mode com1', b'BAUD=115200\nPARITY=N\nDATA=8\nSTOP=1')
+            command('mode lpt1=com7', b'Must specify COM1, COM2, COM3 or COM4')
+            command('mode lpt2:132,8', b'LPT2: not rerouted\nLPT2: set for 132\n'
+                    b'Printer lines per inch set\nNo retry on parallel printer time-out')
+            command('mode lpt2 /sta', b'COLUMNS=132\nLINES=8')
+            command('mode co80', b'Function not supported on this computer - CO80')
+            command('mode con rate=20', b'RATE and DELAY must be specified together')
+            command('mode con cols=80 lines=43 rate=20 delay=2')
+            command('mode con /status', b'COLUMNS=80\nLINES=43\nRATE=20\nDELAY=2')
+            command('mode con lines=25')
+            command('mode con cp prepare=((850) ega.cpi)',
+                    b'MODE Prepare code page function completed')
+            command('mode con cp select=860', b'Code page not prepared')
+            command('mode con cp select=850', b'MODE Select code page function completed')
+            command('mode con cp /status', b'Active code page for device CON is 850\n'
+                    b'Hardware code pages:\n  code page 437\nPrepared code pages:\n'
+                    b'  code page 850\nMODE Status code page function completed')
+            command('chcp', b'Active code page: 850')
+            command('mode con cp select=437', b'MODE Select code page function completed')
+            command('mode lpt1=com1', b'LPT1: rerouted to COM1:')
+            command('mode lpt1 /status', b'LPT1: rerouted to COM1:')
+            command('echo via-com1>PRN', b'\nvia-com1\n')
+            # PRINT installs the spooler and prints in the background.
+            # fixtures/PRT.TXT holds a tab: PRINT expands it to 8 columns.
+            mark = len(output)
+            command('print /d:prn /q:5 /b:1024 PRT.TXT', b'Resident part of PRINT installed')
+            # The form feed after the file shows as '?' on the UEFI console.
+            if b'spool-tab:      end\r\n' not in output[mark:]:
+                until(b'spool-tab:      end\r\n')
+            if b'spool-line-one\r\n' not in output[mark:]:
+                raise RuntimeError('PRINT did not print the file')
+            checks += 1
+            command('print', b'PRINT queue is empty')
+            # LPT1=COM2 has no port: printing holds, the queue can be seen,
+            # cancelled file by file and emptied.
+            command('mode lpt1=com2', b'LPT1: rerouted to COM2:')
+            text = command('print PRT.TXT fc*.txt',
+                           b'\n\n  A:\\PRT.TXT is currently being printed\n'
+                           b'  A:\\FC1.TXT is in queue\n  A:\\FC2.TXT is in queue\n')
+            if b'may be off-line. Please check it.' not in text:
+                raise RuntimeError('PRINT did not report the list device error')
+            text = command('print /c fc1.txt', b'  A:\\FC2.TXT is in queue')
+            if b'FC1.TXT' in text.split(b'/c fc1.txt', 1)[1]:
+                raise RuntimeError('PRINT /C left the file queued')
+            command('print /c NOPE.TXT', b'File not in PRINT queue')
+            command('print /q:6', b'Invalid switch - /q:6')
+            command('print /x', b'Invalid switch - /x')
+            command('print /t', b'PRINT queue is empty')
+            mark = len(output)
+            command('mode lpt1', b'LPT1: not rerouted\nLPT1: set for 80')
+            if b'All files canceled by operator' not in output[mark:]:
+                until(b'All files canceled by operator')
+            checks += 1
+            command('print nosuch.txt', b'File not found - NOSUCH.TXT')
+            command('print', b'PRINT queue is empty')
+            # ---- end of MODE and PRINT ----
+            # ---- Interrupt-driven Ctrl-C (src/irq.S) -------------------------
+            # Native mode: the PL011 receive interrupt sees 03h while a
+            # program spins without DOS calls; with BREAK ON it ends the
+            # program the DOS way (^C, termination type 1, ERRORLEVEL 0).
+            if args.mode == 'native':
+                command('echo @echo code:%ERRORLEVEL%>EL.BAT')
+                command('break on')
+                for mode, banner in (('spin', b'SPIN>'), ('mixed', b'MIXED>')):
+                    keys(f'dostest {mode}\r'.encode(), banner)
+                    time.sleep(0.3)
+                    if b'^C' not in keys(b'\x03', b'A:\\>'):
+                        raise RuntimeError('Ctrl-C did not stop dostest ' + mode)
+                    checks += 1
+                    command('el', b'code:0')
+                keys(b'dostest loop\r', b'SPIN>')
+                time.sleep(0.3)
+                if b'SPIN BREAK OK' not in keys(b'\x03', b'A:\\>'):
+                    raise RuntimeError('Ctrl-C in a tight loop: wrong termination type')
+                checks += 1
+                # A program's 23h handler continues; registers survive.
+                keys(b'dostest handler\r', b'HANDLER>')
+                time.sleep(0.3)
+                if b'HANDLER CONTINUED' not in keys(b'\x03', b'A:\\>'):
+                    raise RuntimeError('Ctrl-C handler did not continue the program')
+                checks += 1
+                command('el', b'code:5')
+                # The same in a protected (EL0) program; its 23h handler
+                # runs at EL0.
+                keys(b'brktest\r', b'SPIN>')
+                time.sleep(0.3)
+                if b'^C' not in keys(b'\x03', b'A:\\>'):
+                    raise RuntimeError('Ctrl-C did not stop an EL0 program')
+                checks += 1
+                command('el', b'code:0')
+                keys(b'brktest loop\r', b'SPIN>')
+                time.sleep(0.3)
+                if b'EL0 BREAK OK' not in keys(b'\x03', b'A:\\>'):
+                    raise RuntimeError('Ctrl-C in an EL0 loop: wrong termination type')
+                checks += 1
+                keys(b'brktest handler\r', b'HANDLER>')
+                time.sleep(0.3)
+                if b'EL0 HANDLER CONTINUED' not in keys(b'\x03', b'A:\\>'):
+                    raise RuntimeError('EL0 Ctrl-C handler did not continue the program')
+                checks += 1
+                command('el', b'code:5')
+                command('break off')
+                command('del EL.BAT')
+            # Tick hooks: TICKDRV.SYS counts its hook's calls.
+            command('type TICKS', b'TICKS OK' if args.mode == 'native' else b'NO TICKS')
+            # ARM BASIC: Break in a one-line GOTO loop and a FOR loop.
+            command('basic', b'Ok', prompt=b'Ok\r\n')
+            command('10 GOTO 10', prompt=b'GOTO 10')
+            keys(b'RUN\r', b'RUN')
+            time.sleep(0.5)
+            if b'Break in 10' not in keys(b'\x03', b'Ok\r\n'):
+                raise RuntimeError('Ctrl-C did not stop 10 GOTO 10')
+            checks += 1
+            command('10 FOR I=1 TO 9000000000: NEXT', prompt=b'NEXT')
+            keys(b'RUN\r', b'RUN')
+            time.sleep(0.5)
+            if b'Break in 10' not in keys(b'\x03', b'Ok\r\n'):
+                raise RuntimeError('Ctrl-C did not stop a FOR loop')
+            checks += 1
+            command('SYSTEM')
+            # ---- end of interrupt-driven Ctrl-C checks ----------------------
             # The UEFI console shows ESC as '?': ANSI sequences must become
             # ConOut calls in firmware mode, never reach it as text (checked
             # in both modes so `check` and `validate` cover it).
@@ -614,6 +1041,8 @@ def main():
             if args.log:
                 args.log.write_bytes(output)
         check_filesystem(image)
+        if args.mode == 'native' and not args.no_disks:
+            multidisk_session(args, directory, image)
 
 
 if __name__ == '__main__':

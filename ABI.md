@@ -4,8 +4,61 @@ This ABI adapts selected DOS 4.0 public operations to flat pointers and AAPCS64.
 It does not run x86 DOS binaries or recreate segment registers, interrupt 21h,
 the original PSP, or DOS memory-control blocks. Programs run at the kernel's
 privilege level (EL1) in one flat address space, like DOS programs share real
-mode. Resource ownership provides cleanup, not memory isolation. A CPU
+mode (in native mode, protected programs run at EL0: see below). A CPU
 exception in a program terminates that program (termination type 2).
+
+In native mode the kernel uses its own page tables (`src/mmu.S`): kernel code
+and read-only data cannot be written, kernel data, the stack and other RAM
+cannot be executed, and the first 64 KiB are unmapped so null pointers fault.
+A fault prints a one-line description (for example
+`Protection fault: null pointer reference`), the registers, and returns to the
+parent with type 2. A kernel started at EL2 drops to EL1 first, so native mode
+always runs at EL1. Firmware mode keeps the firmware's tables.
+
+### Protected programs (EL0)
+
+In native mode a program runs at EL0, isolated from the kernel, unless it
+asks for kernel access. Nothing changes for the program: it still calls the
+descriptor's service pointer with `blr` and returns from its entry point.
+
+- The service pointer leads to a kernel-provided trampoline page (EL0
+  read-only, executable) that executes `svc #0`; the entry point returns into
+  one that executes `svc #1`. The kernel saves and restores every register
+  except the documented results, so the AAPCS64 contract above still holds.
+- The program can touch only its image, the blocks it allocates with `48h`
+  (or loads with `4Bh` modes 1/3), and a 256 KiB process block holding its
+  descriptor, copies of the command tail, environment and current directory,
+  the default DTA and its stack. Kernel memory, kernel-owned arena blocks
+  (drivers, freed blocks) and devices are inaccessible.
+- Every pointer argument is checked before the call runs (ASCIIZ strings up
+  to the kernel's limit, buffers with their length, FCBs, DTAs, IOCTL
+  buffers, `E0h` sector buffers, `E1h` frame buffers up to one 1514-byte
+  frame, `E3h` 16- or 32-byte records, `E4h` device names and paths and
+  the 64-byte queue entry buffer; `E2h` takes none). A pointer the program could not use itself ends the program
+  with `Protection fault: invalid pointer passed to DOS function NNh`
+  (termination type 2).
+- Results that pointed into the kernel are copies in the process block:
+  `1Fh`/`32h` (DPB), `1Bh`/`1Ch` (`x5` media byte), `63h` (lead-byte
+  table). `52h` (list of lists) and `5D06h` (swappable data area) return
+  error 1.
+- A Ctrl-C handler set with `25h` runs at EL0 on the program's stack.
+
+**Kernel access (compatibility mode).** A program that reads or edits kernel
+tables directly, as DOS utilities did with the list of lists and the CDS,
+sets bit 0 of the PE optional header's `LoaderFlags` (with `tools/pe.py`,
+define the symbol `__armdos_kernel_access`). It then runs at EL1 as in
+version 2 of this ABI. Only a program started by COMMAND, CONFIG.SYS or
+another kernel-access program gets this mode: a protected program's children
+are always protected, so a program cannot escape by starting one. In ARM DOS
+these use it: APPEND, ASSIGN, BACKUP, CHKDSK, DISKCOMP, DISKCOPY, FORMAT,
+INSTALL (it starts FORMAT), JOIN, LABEL, MEM, RECOVER, RESTORE, SUBST, SYS, DOSTEST. Drivers loaded by
+`DEVICE=` always run in the kernel.
+
+Trade-offs: protection is between the kernel and programs, not between
+programs (all protected programs share the user mapping, and a resident
+program's memory stays reachable, as in DOS); protected memory is readable,
+writable and executable; a DTA, `50h` descriptor or vector handler that the
+program frees later is not re-checked; each DOS call costs one exception round trip.
 
 Version 2 (this document) drops UEFI from the program interface: the kernel
 loads programs itself and passes the descriptor directly.
@@ -36,6 +89,10 @@ Arguments use `x0` onward, as listed below. Preserve AAPCS64 callee-saved
 registers and 16-byte stack alignment. All structures are little endian.
 The descriptor and its borrowed pointers are valid only during the launch.
 [programs/native.S](programs/native.S) is a standalone executable example.
+C programs use the same ABI through [sdk/include/armdos.h](sdk/include/armdos.h)
+([sdk/README.md](sdk/README.md)); unlike the assembly programs they carry
+`IMAGE_REL_BASED_DIR64` fixups for pointers in data. (Kernels before the SDK
+read `NumberOfRvaAndSizes` from the wrong offset and skipped every fixup.)
 
 Unless specified otherwise, `x1=0` means success; `x1=1` means error with a DOS
 error code in `x0`. Calls may clobber `x0`–`x18`, condition flags and vector
@@ -44,8 +101,8 @@ registers allowed by AAPCS64. All structures are little endian.
 ## Dispatched functions
 
 Every number from `00h` to `6Ch` is dispatched (DISPATCH.ASM's table, in
-[src/dispatch.S](src/dispatch.S)), plus the ARM DOS extension `E0h`; other
-numbers above `6Ch` return error 1. A
+[src/dispatch.S](src/dispatch.S)), plus the ARM DOS extensions `E0h` to
+`E4h`; other numbers above `6Ch` return error 1. A
 failing call (`x1=1`) is recorded for `59h`. `tools/unit.py` checks that the
 binary's table matches this list.
 
@@ -136,6 +193,10 @@ binary's table matches this list.
 | `69h` | `x0` 0 get / 1 set, `x1` drive, `x2` 25-byte buffer | Media ID: u16 level 0, u32 serial, 11-byte label, 8-byte file system type (from the boot record) |
 | `6Ch` | `x0` path, `x1` open mode, `x2` attributes, `x3` action | Extended open/create; `x2` 1 opened, 2 created, 3 replaced |
 | `E0h` | `x0` subfunction 0–6 | ARM DOS extension: raw disk services for INSTALL (below) |
+| `E1h` | `x0` subfunction 0–5 | ARM DOS extension: packet driver (Ethernet frames, below) |
+| `E2h` | `x0` subfunction 0 | ARM DOS extension: screen information (below) |
+| `E3h` | `x0` subfunction 0–5 | ARM DOS extension: MODE device settings (below) |
+| `E4h` | `x0` subfunction 0–5 | ARM DOS extension: PRINT spooler (below) |
 
 Date and time (`src/clock.S`): the clock is loaded from the real-time clock at
 boot, and `2Bh`/`2Dh` (so also `DATE`, `TIME` and `CLOCK$` writes) store it
@@ -163,12 +224,20 @@ cannot be read, no disk is offered. `INSTALL.EXE` is the user.
 
 | `x0` | Arguments | Result |
 | --- | --- | --- |
-| 0 | None | Finds the disks; `x0` their count (0 under the native kernel) |
+| 0 | None | Finds the disks; `x0` their count |
 | 1 | `x1` disk, `x2` 32-byte buffer | u64 block size, u64 blocks, u64 flags (1 removable), u64 0 |
 | 2, 3 | `x1` disk, `x2` first block, `x3` blocks, `x4` buffer | Read / write (any alignment; 64 KiB at a time through a kernel buffer). The range must lie on the disk. These bypass the FAT sector cache |
 | 4 | `x1` disk, `x2` first block, `x3` blocks | Attaches that range (a partition) as a drive letter, as a block device driver's unit; `x0` the drive (0 = A:). The same range attached again returns its drive (re-reading its boot record); a range overlapping an attached one fails. Up to 4 per boot. The drive cannot reach outside the range, and a boot record claiming more sectors than the range is not mounted. FORMAT then works on it |
 | 5 | `x1` disk | Flush the disk's write cache |
 | 6 | As 4 | Probe: changes nothing; `x0` the drive 4 would return, or the error it would give |
+
+Under the native kernel the same calls work over the kernel's disk table
+(below): the disks are the registered ones other than the boot disk, in
+registration order; attached ranges share the table of fixed-disk volumes
+mounted at boot (so a disk whose volumes are drive letters cannot be
+repartitioned: error 5), drives start at C:, a disk needs no minimum size,
+subfunction 5 does nothing (writes are complete when they return) and there
+is no MediaId check.
 
 Disk numbers count from 0 in the order of the last subfunction 0 (the
 firmware's order). Each disk's MediaId is recorded by subfunction 0 and each
@@ -178,17 +247,201 @@ with error 19. Other errors: 1 bad subfunction, 15 bad disk number or no
 drive letter left, 21 device error, 87 a range outside the disk, 4 no attach
 slot or volume left, 5 the range overlaps an attached one, 8 no sector cache.
 
+### MODE device settings (E3h, ARM DOS extension)
+
+What DOS kept in the BIOS data area and in MODE's resident INT 14h/17h
+code ([src/mode.S](src/mode.S)); `MODE.EXE` is the user. Settings last until
+restart. `x1` is the port counted from 0, `x2` the record.
+
+| `x0` | Arguments | Result |
+| --- | --- | --- |
+| 0, 1 | `x1` COM port 0–3, `x2` 16-byte record | Get / set: u32 baud, u8 parity (`N O E M S`), u8 data bits (5–8), u8 stop bits (1, 2, 3 = 1.5), u8 retry (`N E B R`), u8 flags (get only: 1 the port exists, 2 its hardware is programmed) |
+| 2, 3 | `x1` LPT port 0–2, `x2` 16-byte record | Get / set: u8 rerouted to COM 1–4 (0 none), u8 columns (80/132), u8 lines per inch (6/8), u8 retry |
+| 4, 5 | `x2` 32-byte record | Get / set CON: u16 columns, u16 lines, u16 rate, u16 delay, u16 prepared code page count (≤ 4), u16 code pages[4] |
+
+Baud rates are 110, 150, 300, 600, 1200, 2400, 4800, 9600, 19200, 38400,
+57600 and 115200. Setting COM1 (the console UART) in native mode programs
+IBRD/FBRD/LCR_H (with interrupts masked) only on a PL011 whose UARTCLK is
+known: 24 MHz on QEMU `virt` (ACPI OEM ID QEMU's), 48 MHz for the Pi 3's
+PL011 at 3F201000h; elsewhere the setting is only recorded, and flag 2
+tells which. COM2–COM4 have no hardware. LPT1 is PRN: when it is rerouted
+to COM1 PRN output goes straight to the serial UART (not the screen or a
+CON driver) ahead of any PRN driver; rerouted to COM2–COM4 it is not taken
+(a write returns 0 bytes).
+Errors: 1 bad subfunction, 87 a value outside these sets.
+
+### PRINT spooler (E4h, ARM DOS extension)
+
+The resident part of DOS's PRINT ([src/print.S](src/print.S)); `PRINT.EXE`
+is the user. The queue holds up to 32 full paths of at most 63 characters;
+entry 0 is the file being printed.
+
+| `x0` | Arguments | Result |
+| --- | --- | --- |
+| 0 | `x1` 1 to clear the error flag after reading it | `x0` 1 installed, `x2` files queued, `x3` error flag (the list device refused a byte), `x4` queue size |
+| 1 | `x1` device name, `x2` queue size 4–32, `x3` buffer 512–16384 | Install once (error 5 after that); error 2 if the name is not a character device |
+| 2 | `x1` full path | Queue a file; it must open now. Errors: 1 not installed, 8 queue full, 12 path too long, 2 a device or missing file, or the open's error |
+| 3 | `x1` full path, wildcards in its last component | Remove the matching files; `x0` how many (error 2 if none) |
+| 4 | None | Remove every file; `x0` how many |
+| 5 | `x1` index, `x2` 64-byte buffer | The queued path (error 18 past the end) |
+
+Engine contract for kernel code: `print_spool_poll` (global, no arguments,
+AAPCS64 callee-saved registers kept) is for the timer tick: it sends at
+most 64 buffered bytes and returns; it never touches the file system, has
+its own reentrancy guard and returns at once when idle. From the tick it
+only writes the UART registers itself, never waiting for FIFO room, and
+only when the list device is PRN rerouted to COM1 in native mode; for any
+other list device (PRINTER.SYS or another driver, CON, AUX, ...) it leaves
+the work to the next idle point. `print_spool_idle` (global, clobbers
+`x0`–`x18`) opens, reads (`/B`-sized chunks) and closes queued files, then
+sends a chunk through the device's normal write path; the console input
+wait loop and the entry of every `dos_call` call it. Tabs expand to 8
+columns, ^Z ends a file, a form feed follows each file; a refused byte holds
+printing at that byte and sets the error flag.
+
+### Native disk table and fixed-disk drive letters
+
+After `ExitBootServices` the kernel keeps a table of whole disks
+([src/blk.S](src/blk.S)). `blk_init` registers the boot disk (virtio-blk)
+and every other virtio-blk PCI device; other kernel backends (USB mass
+storage) register theirs with `disk_register`, a kernel-internal call:
+
+| Register | `disk_register` argument |
+| --- | --- |
+| `x0` | `rw` function (below) |
+| `x1` | Sector count |
+| `x2` | Context, passed back to `rw` in `x4` |
+| `x3` | Sector size: 0 (512), or 512–4096, a power of two |
+| `x4` | Flags: bit 1 removable (reported by E0h subfunction 1); bit 0 (the boot disk) is cleared: only the kernel's own boot-disk registration sets it |
+
+It returns `x0` = the disk number with `x1=0`, or `x1=1` with `x0` 4 (table
+full, 8 disks) or 87 (bad argument). Before returning it scans the disk and
+mounts its FAT volumes. `rw` is called as `rw(x0 first sector, x1 count,
+x2 buffer, w3 0 read / 1 write, x4 context)` and returns `x0=0` or nonzero on
+a device error, under AAPCS64 (`x0`–`x18` may be clobbered). The layer
+guarantees `count >= 1`, a range on the disk, a 4 KiB-aligned buffer and at
+most 64 KiB per call. A write must be complete when `rw` returns; nothing
+flushes later.
+
+Scan rules: an MBR's primary partitions of type 01h, 04h, 06h, 0Bh, 0Ch,
+0Eh or EFh and the logical drives of an extended partition (05h, 0Fh); with
+a protective MBR (EEh), the GPT's EFI System and Basic Data partitions; a
+disk whose sector 0 is a FAT boot record is mounted whole. A partition is
+mounted only when it lies on the disk and starts with a FAT boot record; on
+the boot disk the boot volume itself is skipped. Every field is checked
+against the disk size; an EBR chain must move forward and stops after 16
+links; at most 128 GPT entries are read (CRCs are not checked). No part of
+the boot volume's range is mounted again. The scan stops mounting when
+fewer than 4 of the 16 FAT volume slots would be left, so INSTALL (E0h
+subfunction 4) and later attaches always find one.
+
+Drive letters: A: is the boot volume. Fixed-disk volumes take the first free
+letter from C: upward, at boot before `CONFIG.SYS`: the boot disk's other
+partitions, then each further disk in PCI order, partitions in table order.
+B: stays free for the first `CONFIG.SYS` block driver (DOS kept it for the
+second floppy); RAMDRIVE and VDISK then take the letters left after the
+disks. As for block drivers, letters go past LASTDRIVE when needed. Up to
+16 ranges and 16 FAT volumes in all.
+
+Limits: virtio-blk disks are driven in 512-byte sectors; a virtio disk with
+4 KiB logical blocks is not supported. A virtio disk whose request times out
+is marked failed and every later request to it returns a device error. A ROM
+boot (A: in ROM) and the Pi's SD card register no disks, so no further disks
+are scanned there, even on boards with PCI. E0h writes drop the FAT sector
+cache (it is write-through), so no stale sector survives a raw write. Each mounted volume is reported at
+boot as `Drive C: is disk 1, partition 2` (disk 0 is the boot disk; logical
+drives count from 5, GPT entries from 1).
+
+### Packet driver (E1h, ARM DOS extension)
+
+A native analogue of the DOS Packet Driver Specification: whole Ethernet
+frames in and out, no protocol stack in the kernel (`TFTP.EXE` carries its
+own ARP, IPv4 and UDP). The driver is virtio-net (virtio 1.x PCI, device
+1041h or transitional 1000h) in native mode only. It is polled: nothing
+arrives unless a program calls subfunction 3, and the device keeps at most
+16 received frames, dropping newer ones until they are read. When no device
+was found, and always in firmware mode, every subfunction fails with error
+50 (network request not supported).
+
+| `x0` | Arguments | Result |
+| --- | --- | --- |
+| 0 | None | Driver information: `x0` link (1 up, 0 down), `x2` MTU (1500), `x3` interface class 1 (Ethernet DIX), `x4` receive mode |
+| 1 | `x1` 6-byte buffer | The station (MAC) address; `x0=6` |
+| 2 | `x1` frame, `x2` length 14–1514 | Send one frame: destination, source and type first, as sent on the wire (the source is not filled in), no FCS. Frames under 60 bytes are zero padded. Returns when the device has taken the frame; `x0` length |
+| 3 | `x1` buffer, `x2` capacity | Receive one frame without waiting: `x0` bytes stored (0 when none is waiting), `x2` the frame's length (longer than `x0` when it was truncated to the capacity) |
+| 4 | `x1` mode 1–6, or 0 to query | Receive mode, as in the packet driver specification: 1 off, 2 own address only, 3 own and broadcast (the default at boot), 4 and 5 also every multicast, 6 promiscuous. `x0` the mode in effect, `x2` the previous one. The filter is in software |
+| 5 | None | Counters since boot: `x0` frames received, `x2` frames sent, `x3` frames dropped by the filter or malformed |
+
+Errors: 1 bad subfunction, 50 no driver, 87 a null buffer, a receive
+capacity of 0, a send length outside 14–1514 or a mode above 6, 21 the device did not take a frame within 200 ms
+(or broke the queue protocol, after which the driver is off until reboot).
+There is one receiver for the whole system: a program that does not want
+other programs' traffic must tolerate and ignore it.
+### Screen information (E2h, ARM DOS extension)
+
+Subfunction 0 (`x0` = 0) returns `x0` = 1 when the native kernel draws the
+console on a framebuffer as well as the serial line (0 when it is serial
+only, and always 0 in firmware mode), `x2` text columns, `x3` text rows,
+`x4` and `x5` the screen's width and height in pixels (all 0 without a
+screen). Other subfunctions fail with error 1.
+
 ### Devices
 
 `CON`, `AUX` (also `COM1`), `PRN` (also `LPT1`), `NUL` and `CLOCK$` open from
 any directory and with any extension, as in DOS. Handles 3 and 4 start as AUX
 and PRN. AUX shares the console UART; PRN output is discarded until a printer
-target is selected. `CLOCK$` reads and writes six bytes: u16 days since
+target is selected (`PRINTER.SYS`, or `MODE LPT1=COM1`). `CLOCK$` reads and writes six bytes: u16 days since
 1980-01-01, minutes, hours, hundredths, seconds. Raw console input ignores
 scan-only keys and uses ASCII line editing. Ctrl-C read from the console
 calls vector 23h if set (returning `x0=0` continues); otherwise it ends the
 running program with termination type 1. At the shell prompt it discards the
 line.
+
+In native mode on QEMU `virt` the console is interrupt driven (src/irq.S), so
+Ctrl-C also stops a program that makes no DOS calls at all. With BREAK ON,
+a Ctrl-C that arrives while a program runs is acted on as soon as a timer or
+console interrupt finds the CPU in the program's own code (no DOS call in
+progress; for a protected program, the CPU at EL0): the kernel echoes `^C`
+and calls vector 23h exactly as above (a protected program's handler runs
+at EL0 on its own stack, a kernel-access program's at EL1), then either
+resumes the program with every register (integer and FP/SIMD), the flags
+and its stack pointer intact, or ends it with termination type 1 (`4Dh`
+returns 0100h, ERRORLEVEL 0). A Ctrl-C that lands during a DOS call
+waits for the existing checks in that call or for the next such interrupt.
+With BREAK OFF only the DOS checks (console I/O) see Ctrl-C, as in DOS 4.0.
+Unlike DOS 4.0, with BREAK ON this also stops a program that reads Ctrl-C
+as data through `06h`/`07h`: such a program should turn BREAK off (`33h`)
+while it wants the key, or install a 23h handler that returns `x0=0`. A 23h
+handler must return (or end the program with `4Ch`); leaving it any other
+way, such as a longjmp back into the program, leaves the kernel counting a
+DOS call in progress, so asynchronous breaks and tick hooks stop for that
+program until it ends. Firmware mode, the Raspberry Pi 3 and the ROM builds
+(no ACPI MADT, so no interrupt controller is found) keep the polled console.
+
+### Timer tick hooks
+
+In native mode on QEMU `virt` an EL1 virtual-timer interrupt ticks at 100 Hz.
+`tick_hook_register(x0 function)` (kernel symbol; installable drivers find
+it at +88 of the init request) adds a callback to a 4-entry table and returns
+`x1=0`, `x0` the slot (registering the same function again returns its slot),
+or `x1=1`, `x0=8` when the table is full. `tick_hook_unregister(x0 function)`
+removes one (`x1=1` if it was not registered). After the hooks, the kernel's
+weak `print_spool_poll` is called the same way when a spooler is linked in.
+
+Hooks are kernel code: they run at EL1, so only the kernel and `DEVICE=`
+drivers (which always run in the kernel) may register them; programs,
+protected or not, have no way to. Each callback is called as
+`f(x0 = tick count)` under AAPCS64 (it may
+clobber `x0`–`x18`, FP/SIMD registers are saved around the hooks). Hooks run
+at most once per tick, never nested, and only at safe points: from the
+interrupt when it lands in a program's own code (IRQs masked; no DOS call is
+in progress), or from the kernel's console-input wait (the INT 28h idle
+point, IRQs enabled; the only DOS call that may be in progress is that
+console read). A hook must return promptly, must not block or wait for
+console input, and must not make console-input DOS calls; file and device
+calls are allowed. Ticks that find no safe point are skipped, not queued
+(the tick count tells how many passed). In firmware mode, on the Pi 3 and
+in the ROM builds nothing ticks and hooks are never called.
 
 ### Open modes, sharing and locks
 
@@ -307,6 +560,7 @@ Its entry point is called once with `x0` pointing to a 96-byte init request:
 | 64 | in | Block device: the drive it will get (0 = A:) |
 | 72 | in | `putc(w0 byte)`: the console UART itself |
 | 80 | in | `poll()`: the next key from the UART in `x0`, or 0 (non-blocking) |
+| 88 | in | `tick_hook_register(x0 function)` (see Timer tick hooks) |
 
 A block device (RAMDRIVE.SYS, VDISK.SYS) sets +48 and puts
 `rw(x0 sector, x1 buffer, x2 count, x3 0 read / 1 write)`, returning `x0=0`

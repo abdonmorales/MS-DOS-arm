@@ -30,8 +30,44 @@
 .endm
 
 .section .text
+
+// x0 = E0h disk number. Returns x0 = its block size in bytes, or 0 when
+// there is no such disk. Used by the EL0 pointer check (usercheck.S) to size
+// read/write buffers. Clobbers x0-x12 only.
+.global disk_block_size
+disk_block_size:
+    adrp x9, platform_native
+    ldr x9, [x9, :lo12:platform_native]
+    cbz x9, 1f
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    bl blk_offered
+    ldp x29, x30, [sp], #16
+    cmn x0, #1
+    b.eq 2f
+    address x9, blk_disks
+    add x9, x9, x0, lsl #6
+    ldr x0, [x9, #BLK_BSIZE]
+    ret
+1:
+    adrp x9, disk_count
+    ldr x9, [x9, :lo12:disk_count]
+    cmp x0, x9
+    b.hs 2f
+    address x9, disk_bio
+    ldr x9, [x9, x0, lsl #3]
+    ldr x9, [x9, #8]            // Media
+    ldr w0, [x9, #12]           // BlockSize
+    ret
+2:
+    mov x0, #0
+    ret
+
 .global disk_services
 disk_services:
+    adrp x9, platform_native    // native kernel: the disk table (blk.S)
+    ldr x9, [x9, :lo12:platform_native]
+    cbnz x9, blk_services
     cmp x0, #0
     b.eq disk_find
     cmp x0, #6

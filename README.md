@@ -31,6 +31,10 @@ What to expect:
 - **A live ISO and an installer.** Boot `armdos.iso`, try it, then run
   `INSTALL` to put ARM DOS on a disk.
 - **ARM BASIC**, a BASIC interpreter written from scratch in AArch64 assembly.
+- **ROM builds for embedded boards and the Raspberry Pi.** One EFI file,
+  `ARMDOS.EFI`, carries a read-only drive A: and boots from an SD card, a USB
+  stick, the network or SPI/NOR flash through U-Boot, with no disk at all
+  (see [ROM builds](#rom-builds-raspberry-pi-and-embedded-boards)).
 - **A real Raspberry Pi 3 has not been booted yet.** Its native drivers pass
   their tests on QEMU's `raspi3b` model; only a physical board can confirm
   them (see [PORT_STATUS.md](PORT_STATUS.md), milestone 8).
@@ -44,10 +48,15 @@ You need an Apple Silicon Mac (or any ARM64 or x86_64 host; see
 brew install qemu
 git clone https://github.com/abdonmorales/MS-DOS-arm.git
 cd MS-DOS-arm
+python3 tools/fetch_release.py armdos.iso
 python3 tools/run.py --iso images/armdos.iso --disk armdos-disk.img
 ```
 
-This boots the published live ISO, [images/armdos.iso](images/README.md), with
+`fetch_release.py` downloads the live ISO of the
+[latest release](https://github.com/abdonmorales/MS-DOS-arm/releases/latest)
+into `images/` and checks it against the release's `SHA256SUMS` (see
+[images/README.md](images/README.md); `run.py --iso latest` does both steps
+at once). `run.py` then boots it with
 a blank 512 MiB disk `armdos-disk.img` attached (created if it does not exist).
 At the `A:\>` prompt, look around (`DIR`, `MEM`, `BASIC`), then type
 `INSTALL` to install ARM DOS onto that disk. Quit QEMU with **Ctrl-A, then
@@ -68,13 +77,14 @@ speed. This was tested on an Apple M3 Pro (macOS 27.2, Homebrew QEMU 11.1).
 | Option | Meaning |
 | --- | --- |
 | `image` | Raw disk image to boot (writable VirtIO disk) |
-| `--iso FILE` | Live ISO on a read-only CD drive; it boots first even with other disks attached |
+| `--iso FILE` | Live ISO on a read-only CD drive; it boots first even with other disks attached. `--iso latest` downloads and verifies the latest release ISO into `images/` first |
 | `--disk FILE` | Extra writable disk, such as an `INSTALL` target; created blank and sparse if missing (repeatable) |
 | `--disk-size N` | Size of a created `--disk` (default `512M`, minimum `64M`) |
 | `--firmware FILE` | ARM64 UEFI firmware; by default it is looked up where Homebrew, Debian/Ubuntu and Fedora install it |
 | `--accel auto\|tcg\|hvf\|kvm` | `auto` (the default) picks `hvf` with the host CPU on Apple Silicon macOS, `kvm` on ARM64 Linux with `/dev/kvm`, else `tcg` with a Cortex-A72 |
 | `--memory MiB` | Guest RAM (default 256) |
 | `--qemu PATH` | The `qemu-system-aarch64` to run |
+| `--screen` | Also show the console on a screen in a QEMU window (`ramfb`); the serial console stays in the terminal |
 | `--print` | Print the QEMU command instead of running it |
 
 Some examples:
@@ -82,6 +92,7 @@ Some examples:
 ```sh
 python3 tools/run.py build/msdos-arm64.img                  # the test disk image you built
 python3 tools/run.py --iso build/armdos.iso --disk d.img    # your own ISO build
+python3 tools/run.py --iso latest --disk d.img              # fetch the latest release ISO and boot it
 python3 tools/run.py --print --iso images/armdos.iso        # show the raw QEMU command
 ```
 
@@ -120,6 +131,11 @@ sudo apt-get install binutils-aarch64-linux-gnu python3 make mtools dosfstools \
   xorriso qemu-system-arm qemu-efi-aarch64
 ```
 
+The ROM builds also need `u-boot-tools` (for `mkimage`; `brew install
+u-boot-tools` on a Mac), and `make rom-test` needs `u-boot-qemu`; `make unit`
+uses `device-tree-compiler` (`dtc`) when present. The Makefile needs GNU Make
+4.3 or later (`brew install make`, then `gmake` on a Mac).
+
 On a Mac, `brew install aarch64-elf-binutils mtools dosfstools xorriso qemu`
 provides the same tools. Pass `CROSS_COMPILE=aarch64-elf-` to `make`, and
 for the targets that boot QEMU (`smoke`, `iso-test`, `validate`, `snapshot`)
@@ -136,6 +152,8 @@ make smoke CROSS_COMPILE=aarch64-elf- FIRMWARE=$(brew --prefix)/share/qemu/edk2-
 | `make image` | `build/msdos-arm64.img`, a 64 MiB FAT16 test disk with the test fixtures |
 | `make iso` | `build/armdos.iso`, the live ISO with the release file set |
 | `make pi-image` | `build/msdos-arm64-pi3.img`, a 128 MiB Raspberry Pi 3 SD-card image (downloads the pinned [Pi 3 UEFI firmware](https://github.com/pftf/RPi3/releases/tag/v1.53.1)) |
+| `make rom-generic` | `build/rom-generic/`: `ARMDOS.EFI` (kernel with a built-in read-only A:), `armdos-rom.itb` (FIT image for U-Boot) and `armdos-rom-flash.bin` (64 MiB NOR flash image); needs `mkimage` from u-boot-tools |
+| `make rom-pi` | `build/rom-pi/`: `armdos-rom-pi3.img` and `armdos-rom-pi4.img`, 64 MiB Pi 3 and Pi 4 boot images with the ROM build (downloads the pinned Pi 3 and [Pi 4 UEFI firmware](https://github.com/pftf/RPi4/releases/tag/v1.42)) |
 | `make clean` | Removes `build/` |
 
 `CROSS_COMPILE` selects the binutils prefix (default `aarch64-linux-gnu-`).
@@ -152,14 +170,16 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 
 | Path | Contents |
 | --- | --- |
-| `src/` | The kernel: boot, platform drivers (PL011, virtio-blk, SDHCI), FAT12/16/32, DOS functions, COMMAND, `CONFIG.SYS` |
+| `src/` | The kernel: boot, platform drivers (PL011, virtio-blk, virtio-net, SDHCI), FAT12/16/32, DOS functions, COMMAND, `CONFIG.SYS` |
 | `programs/` | The utilities and ARM BASIC, one `NAME.S` per `NAME.EXE` |
-| `drivers/` | Installable drivers (`ANSI.SYS`, `RAMDRIVE.SYS`, `VDISK.SYS`, `PRINTER.SYS`, `TESTDRV.SYS`) |
+| `sdk/` | The C SDK for writing native programs: `armdos.h`, a C runtime and a small libc ([sdk/README.md](sdk/README.md)) |
+| `drivers/` | Installable drivers (`ANSI.SYS`, `RAMDRIVE.SYS`, `VDISK.SYS`, `PRINTER.SYS`, `TESTDRV.SYS`, `TICKDRV.SYS`) |
 | `data/country/` | The MS-DOS 4.0 country tables (`MKCNTRY.ASM` data segment) that `COUNTRY.SYS` is built from |
 | `fixtures/` | Files copied onto the test disk image (batch files, `CONFIG.SYS`, `PRIMES.BAS`, ...) |
 | `tools/` | Image, ISO and PE32+ packagers, the QEMU launcher and the test drivers |
 | `tests/` | Host-side FAT tests and the bare-metal Pi 3 driver test |
-| `images/` | Published, validated snapshots: the live ISO and the disk images |
+| `images/` | Where `tools/fetch_release.py` puts release downloads (not committed; images are on the [Releases page](https://github.com/abdonmorales/MS-DOS-arm/releases/latest)) |
+| `.github/workflows/` | CI on every push and pull request, a nightly fuzz/validate run, and the tag-triggered Release build |
 | [ABI.md](ABI.md) | The native program ABI: every DOS function from 00h to 6Ch |
 | [PORT_STATUS.md](PORT_STATUS.md) | Definition of done and milestone status |
 
@@ -167,15 +187,19 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 
 | Command | Checks |
 | --- | --- |
-| `make unit` | Host-side unit tests in about 6 seconds: kernel routines run in the Unicorn emulator (`pip install unicorn`) against Python references |
-| `make smoke` | Boots the test image in QEMU and checks about 330 console commands in native mode, then `fsck.fat` on the disk |
+| `make unit` | Host-side unit tests in about 6 seconds: kernel routines run in the Unicorn emulator (`pip install unicorn`) against Python references, and the device tree parser against trees built by `dtc` (device-tree-compiler; skipped without it) |
+| `make smoke` | Boots the test image in QEMU and checks about 330 console commands in native mode, then `fsck.fat` on the disk; then a second boot with five more virtio-blk disks (MBR with an extended partition, GPT, corrupt tables, a blank disk) checks `DIR`, `COPY` across drives, `CHKDSK` and a native `INSTALL`, and runs `fsck.fat` on every volume |
 | `make smoke-firmware` | The same checks with ACPI hidden, so the kernel stays in firmware mode |
 | `make fat-test` | Stress-tests `src/fat.S` on FAT12/16/32 images under `qemu-aarch64` (needs `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross`, `qemu-user`) |
 | `make pi-test` | The Pi 3 SD-card and UART drivers, bare metal on QEMU `raspi3b` |
+| `make net-test` | virtio-net, the E1h packet driver and `TFTP.EXE` on QEMU user networking: GET from slirp's TFTP server (100 KiB, checked by hash), PUT, netascii and lost/duplicate packets against a small server in the test |
+| `make fb-test` | The framebuffer console: QEMU `virt` with `ramfb` and the Pi mailbox framebuffer on `raspi3b`, screens read back with `screendump` and decoded against the font |
 | `make iso-test` | Live boot as CD and USB stick, `INSTALL` to blank disks, a boot of the installed disk, and a reproducible ISO |
 | `make validate` | Both disk images: FAT checks, payload comparison and a QEMU boot; writes `build/validation.json` |
+| `make rom-test` | Boots the ROM builds in QEMU `virt`: network boot under EDK2 (ACPI and device tree), U-Boot from NOR flash, the Pi build in firmware mode; checks that A: refuses every write, and the Pi images' contents (needs `u-boot-qemu`, `u-boot-tools`) |
+| `make sdk-test` | Builds the C SDK and its example programs (needs `gcc-aarch64-linux-gnu`), runs them under QEMU in both modes and checks the files they write |
 | `make check` | `unit`, `pi-test`, then `smoke` |
-| `make snapshot` | `validate` and `iso-test`, then publishes the validated images into `images/` |
+| `make snapshot` | `validate` and `iso-test`, then packages the validated images, ISO and `SHA256SUMS` into `build/release/` (`SNAPSHOT_DIR=`), the asset set of a GitHub Release |
 
 Each boot also runs a self-test of the DOS API against real files on disk;
 a `SELFTEST PASS` line at boot means it passed.
@@ -201,11 +225,25 @@ it with `FORMAT d: /SELECT /V:ARMDOS` and copies every file from A: with
   or N at the confirmation, leaves the disks untouched.
 - `INSTALL n /Y` picks disk n without asking, for scripts; `/Y` without a
   disk number is refused.
-- INSTALL needs UEFI boot services, so it runs from the live ISO (or any
-  firmware-mode boot). Under the native kernel it finds no disks.
+- From the live ISO (firmware mode) it offers the disks the firmware
+  offers. Under the native kernel it offers the other virtio-blk disks from
+  the kernel's disk table; a disk whose volumes are already drive letters is
+  refused.
+
+## Fixed disks and drive letters
+
+In native mode the kernel mounts every FAT volume it finds on the boot disk
+(besides A:) and on every other virtio-blk disk: MBR partitions of type 01h,
+04h, 06h, 0Bh, 0Ch, 0Eh and EFh, logical drives in an extended partition,
+GPT EFI System and Basic Data partitions, and unpartitioned FAT disks. They
+take C:, D:, ... at boot, before `CONFIG.SYS`; B: stays free for the first
+RAM disk, and `RAMDRIVE`/`VDISK` drives take the letters after the disks.
+The boot banner lists them (`Drive C: is disk 1, partition 1`). The disk
+table also takes other block backends; see [ABI.md](ABI.md), "Native disk
+table".
 
 The ISO boots on any ARM64 UEFI machine or VM, from a virtual CD or written
-to a USB stick. A Raspberry Pi 3 does not boot it; use the SD-card image
+to a USB stick. A Raspberry Pi does not boot it; use the SD-card image or a ROM build
 there.
 
 ## ARM BASIC
@@ -268,8 +306,9 @@ native mode and returns to UEFI in firmware mode.
 
 **Utilities** (each a native `NAME.EXE`): `APPEND`, `ASSIGN`, `ATTRIB`,
 `BACKUP`, `CHKDSK`, `COMP`, `DISKCOMP`, `DISKCOPY`, `EDLIN`, `FC`, `FIND`,
-`FORMAT`, `JOIN`, `LABEL`, `MEM`, `MORE`, `RECOVER`, `REPLACE`, `RESTORE`,
-`SORT`, `SUBST`, `SYS`, `TREE` and `XCOPY`, plus `INSTALL` and `BASIC`.
+`FORMAT`, `JOIN`, `LABEL`, `MEM`, `MODE`, `MORE`, `PRINT`, `RECOVER`,
+`REPLACE`, `RESTORE`, `SORT`, `SUBST`, `SYS`, `TREE` and `XCOPY`, plus
+`INSTALL` and `BASIC`.
 
 **Drivers and `CONFIG.SYS`:** `BREAK`, `BUFFERS`, `COUNTRY`, `DEVICE`,
 `FCBS`, `FILES`, `INSTALL`, `LASTDRIVE`, `REM`, `SHELL` and `STACKS`.
@@ -288,12 +327,93 @@ Commands are limited to 255 bytes and `CALL` nesting to 16 scripts; a batch
 file started from another without `CALL` replaces it. The [ABI](ABI.md) has
 the full detail.
 
+## ROM builds (Raspberry Pi and embedded boards)
+
+A ROM build turns ARM DOS into a 1980s-style ROM machine: the kernel and a
+read-only drive A: (every program, driver, ARM BASIC and `PRIMES.BAS`) are
+one EFI application, `ARMDOS.EFI`, about 600 KiB. The kernel serves A:
+straight from its own memory, so it needs no disk and never writes one, and
+B: is a 4 MiB RAM disk for scratch files that is empty again after a
+restart. Every write to A: is refused (`File/device error.`) and leaves it
+unchanged.
+
+```
+Platform: native AArch64 kernel (firmware exited; console UART at 0000000009000000, A: in ROM)
+Storage: native FAT12 driver over the built-in ROM disk (read-only)
+ROM system: drive A: is built in and read-only; B: is a RAM disk whose
+files last until power-off.
+```
+
+Because it is a single file, the same `ARMDOS.EFI` boots every way the
+firmware can load an EFI application:
+
+- **From an SD card or USB stick:** as `\EFI\BOOT\BOOTAA64.EFI` on any FAT
+  volume.
+- **Over the network:** offered as the boot file by a PXE or HTTP boot server
+  (`make rom-test` boots it this way through QEMU's TFTP server).
+- **From SPI/NOR flash through U-Boot:** `armdos-rom.itb` is a FIT image with
+  `ARMDOS.EFI` as an `efi` kernel. Write it to the board's flash, then:
+
+  ```
+  sf probe; sf read ${kernel_addr_r} <flash offset> 0x100000; bootm ${kernel_addr_r}
+  ```
+
+  (on memory-mapped NOR, `cp.b <flash address> ${kernel_addr_r} 0x100000`
+  instead of `sf read`; 0x100000 bytes covers the FIT image, which is about
+  610 KiB). Set that line as `bootcmd` to boot ARM DOS at power
+  on. `bootefi` can also start `ARMDOS.EFI` directly. In QEMU:
+
+  ```sh
+  qemu-system-aarch64 -machine virt -cpu cortex-a72 -m 256 -nographic \
+    -bios /usr/lib/u-boot/qemu_arm64/u-boot.bin \
+    -drive if=pflash,unit=1,format=raw,readonly=on,file=build/rom-generic/armdos-rom-flash.bin
+  # at the U-Boot prompt:
+  => cp.b 0x04000000 ${kernel_addr_r} 0x100000; bootm ${kernel_addr_r}
+  ```
+
+**Native mode on any board.** With A: in memory, leaving the firmware needs
+only a console UART, so a ROM build can run natively on boards ARM DOS has
+no disk driver for. It finds the UART through ACPI SPCR or, on device-tree
+firmware such as U-Boot, through `/chosen` `stdout-path` (PL011, SBSA UART,
+16550/8250 including DesignWare, and the BCM2835 mini UART; bus `ranges` are
+followed). Native mode is opt-in: it is used only when the ROM disk holds
+`\NATIVE.ON`, and then the console is the serial UART only (HDMI and USB
+keyboards stop once the firmware is left). Without it, or with a UART the
+kernel does not know, the build stays in UEFI firmware mode and uses the
+firmware's screen and keyboard. `make rom-generic` puts `NATIVE.ON` on its
+ROM disk by default and `make rom-pi` does not:
+
+| Target | Boards | `NATIVE.ON` by default |
+| --- | --- | --- |
+| `make rom-generic` | Any ARM64 board with UEFI firmware: EDK2, or U-Boot with its UEFI support (on by default for ARM64 boards) | Yes (`GENERIC_NATIVE=0` to turn off): embedded boards usually have a serial console |
+| `make rom-pi` | Raspberry Pi 3B/3B+ and Pi 4B/400/CM4, with the pinned [pftf](https://github.com/pftf) UEFI firmware | No (`PI_NATIVE=1` to turn on): the Pi is usually used with HDMI and a USB keyboard |
+
+Write `armdos-rom-pi3.img` or `armdos-rom-pi4.img` to an SD card or USB stick
+(at least 64 MiB) with Raspberry Pi Imager's custom-image option. (A Pi 3B,
+unlike the 3B+ and the Pi 4, boots from USB only after its USB boot bit has
+been set once from Raspberry Pi OS.) The Pi's
+real boot ROM is inside the chip and cannot be replaced, and on the Pi 4 the
+EEPROM holds only the Pi's own bootloader, so a card that DOS never writes
+is the closest the Pi comes to a ROM OS. The Pi 5 has no supported UEFI
+firmware yet. Microcontrollers (Cortex-M) cannot run ARM DOS, which needs a
+64-bit Cortex-A core.
+
+The ROM disk's files are the release file set of the live ISO
+(`tools/release.py`), with a `CONFIG.SYS` that makes B: 4 MiB and an
+`AUTOEXEC.BAT` that runs `VER`; `tools/romdisk.py` builds it. To ship your
+own programs, add them to the disk image (or edit `tools/romdisk.py`) and
+rebuild. Pipes (`a | b`) keep their temporary files in the current drive's
+root, as COMMAND did, so they need a writable drive: switch to B: first
+(`B:`), as on the live ISO. **The ROM builds have been tested in QEMU (EDK2 and U-Boot) only,
+not yet on a physical board.**
+
 ## How it works
 
 UEFI is only the boot loader. At startup the kernel finds its console UART
 (ACPI SPCR) and its boot disk (ACPI MCFG, PCI ECAM, virtio-blk), reserves its
 memory, calls `ExitBootServices` and owns the machine from then on: its own
-exception vectors, polled PL011 console, virtio-blk driver, FAT12/16/32
+exception vectors, interrupt-driven PL011 console and 100 Hz timer tick
+(GICv2 or GICv3, `src/irq.S`), virtio-blk driver, FAT12/16/32
 filesystem (`src/fat.S`), memory arena and PE32+ program loader
 (`src/platform.S`, `src/process.S`). On boards it has no drivers for, it
 stays in firmware mode and uses UEFI for the console, memory and sectors; the
@@ -312,7 +432,9 @@ standard 37-byte layout. These adapt the public contracts of the MS-DOS 4.0
 kernel sources (`CPMIO.ASM`, `HANDLE.ASM`, `FILE.ASM`, `PATH.ASM`,
 `FCBIO.ASM`, `ALLOC.ASM`, `PROC.ASM`, `LOCK.ASM`, `IOCTL.ASM`, `DOSMES.ASM`
 and others) and COMMAND; their internal algorithms were not translated line
-for line.
+for line. Programs can also be written in C with the [SDK](sdk/README.md)
+(`make sdk`): a header for every common function, a start-up file that
+builds `argc`/`argv` and a freestanding libc with `printf` and `FILE *`.
 
 `src/fat.S` implements FAT12, FAT16 and FAT32: cluster chains, FAT
 mirroring, directory growth, VFAT long names with `~N` short aliases, and a
@@ -320,6 +442,17 @@ small write-through sector cache, so every update is on disk before a call
 returns. It runs over the kernel's virtio-blk or SDHCI driver in native mode
 and over UEFI Block I/O in firmware mode. If the boot volume is read-only or
 not FAT, the firmware's file system is used instead.
+
+Networking: in native mode on QEMU `virt` (or any machine with a virtio-net
+PCI device) the kernel drives the NIC itself (`src/vnet.S`, polled) and
+offers whole Ethernet frames to programs through the packet driver call E1h
+([ABI](ABI.md)). `TFTP.EXE` brings its own ARP, IPv4 and UDP:
+`TFTP [-i] host[:port] GET|PUT source [destination]`, configured by the
+environment variables `IP`, `NETMASK` and `GATEWAY` (defaults suit QEMU's
+`-netdev user`: 10.0.2.15/24 via 10.0.2.2; no DHCP). Add
+`-netdev user,id=n0,tftp=DIR -device virtio-net-pci,netdev=n0` to QEMU and
+`TFTP -i 10.0.2.2 GET FILE` fetches `DIR/FILE`; QEMU's built-in server is
+read-only and binary only. Firmware mode has no network.
 
 ## Raspberry Pi 3
 
@@ -336,6 +469,7 @@ adapter. If the card cannot be restarted after leaving the firmware, the
 kernel prints `Boot disk did not restart after leaving firmware` and halts;
 delete `NATIVE.ON` to go back to firmware mode. **This has not been tested
 on a physical board.**
+First-boot checklist, serial wiring and debug checkpoints: [docs/PI3-BRINGUP.md](docs/PI3-BRINGUP.md).
 
 ## Native Apple Silicon boot
 
@@ -354,6 +488,18 @@ COMMAND, `CONFIG.SYS`, every utility, drivers, NLS) are done, and QEMU
 `virt` runs fully native. What remains is milestone 8: booting the Pi 3
 image and its native drivers on a real board. Until then the image manifests
 keep `complete_msdos_port` false.
+
+## Documentation
+
+- [docs/COMMANDS.md](docs/COMMANDS.md): every COMMAND internal command and
+  utility, batch files, `CONFIG.SYS` and the drivers
+- [docs/BASIC.md](docs/BASIC.md): the ARM BASIC language
+- [docs/PROGRAMMING.md](docs/PROGRAMMING.md): writing native ARM64 programs
+  and drivers
+- [ABI.md](ABI.md): the DOS function reference for programs
+- [SECURITY.md](SECURITY.md): the security model and how to report a
+  vulnerability
+- [CHANGELOG.md](CHANGELOG.md): release history
 
 ## Origin and license
 
