@@ -201,7 +201,14 @@ plat_poll_key:
     cbz x1, 2f
     adrp x1, irq_active         // interrupt mode: the receive ring
     ldr x1, [x1, :lo12:irq_active]
-    cbnz x1, irq_poll_key
+    cbz x1, 8f
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    bl irq_poll_key
+    ldp x29, x30, [sp], #16
+    cbz w0, 1f                  // ring empty: still poll the USB keyboard
+    ret
+8:
     ldv x1, plat_uart
     adrp x2, plat_uart_type
     ldr x2, [x2, :lo12:plat_uart_type]
