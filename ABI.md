@@ -4,17 +4,61 @@ This ABI adapts selected DOS 4.0 public operations to flat pointers and AAPCS64.
 It does not run x86 DOS binaries or recreate segment registers, interrupt 21h,
 the original PSP, or DOS memory-control blocks. Programs run at the kernel's
 privilege level (EL1) in one flat address space, like DOS programs share real
-mode. Resource ownership provides cleanup, not memory isolation. A CPU
+mode (in native mode, protected programs run at EL0: see below). A CPU
 exception in a program terminates that program (termination type 2).
 
 In native mode the kernel uses its own page tables (`src/mmu.S`): kernel code
 and read-only data cannot be written, kernel data, the stack and other RAM
 cannot be executed, and the first 64 KiB are unmapped so null pointers fault.
-The memory arena (program images, drivers, `48h` blocks) stays readable,
-writable and executable. A fault prints a one-line description (for example
+A fault prints a one-line description (for example
 `Protection fault: null pointer reference`), the registers, and returns to the
 parent with type 2. A kernel started at EL2 drops to EL1 first, so native mode
 always runs at EL1. Firmware mode keeps the firmware's tables.
+
+### Protected programs (EL0)
+
+In native mode a program runs at EL0, isolated from the kernel, unless it
+asks for kernel access. Nothing changes for the program: it still calls the
+descriptor's service pointer with `blr` and returns from its entry point.
+
+- The service pointer leads to a kernel-provided trampoline page (EL0
+  read-only, executable) that executes `svc #0`; the entry point returns into
+  one that executes `svc #1`. The kernel saves and restores every register
+  except the documented results, so the AAPCS64 contract above still holds.
+- The program can touch only its image, the blocks it allocates with `48h`
+  (or loads with `4Bh` modes 1/3), and a 256 KiB process block holding its
+  descriptor, copies of the command tail, environment and current directory,
+  the default DTA and its stack. Kernel memory, kernel-owned arena blocks
+  (drivers, freed blocks) and devices are inaccessible.
+- Every pointer argument is checked before the call runs (ASCIIZ strings up
+  to the kernel's limit, buffers with their length, FCBs, DTAs, IOCTL
+  buffers, `E0h` sector buffers, `E1h` frame buffers up to one 1514-byte
+  frame, `E3h` 16- or 32-byte records, `E4h` device names and paths and
+  the 64-byte queue entry buffer; `E2h` takes none). A pointer the program could not use itself ends the program
+  with `Protection fault: invalid pointer passed to DOS function NNh`
+  (termination type 2).
+- Results that pointed into the kernel are copies in the process block:
+  `1Fh`/`32h` (DPB), `1Bh`/`1Ch` (`x5` media byte), `63h` (lead-byte
+  table). `52h` (list of lists) and `5D06h` (swappable data area) return
+  error 1.
+- A Ctrl-C handler set with `25h` runs at EL0 on the program's stack.
+
+**Kernel access (compatibility mode).** A program that reads or edits kernel
+tables directly, as DOS utilities did with the list of lists and the CDS,
+sets bit 0 of the PE optional header's `LoaderFlags` (with `tools/pe.py`,
+define the symbol `__armdos_kernel_access`). It then runs at EL1 as in
+version 2 of this ABI. Only a program started by COMMAND, CONFIG.SYS or
+another kernel-access program gets this mode: a protected program's children
+are always protected, so a program cannot escape by starting one. In ARM DOS
+these use it: APPEND, ASSIGN, BACKUP, CHKDSK, DISKCOMP, DISKCOPY, FORMAT,
+JOIN, LABEL, MEM, RECOVER, RESTORE, SUBST, SYS, DOSTEST. Drivers loaded by
+`DEVICE=` always run in the kernel.
+
+Trade-offs: protection is between the kernel and programs, not between
+programs (all protected programs share the user mapping, and a resident
+program's memory stays reachable, as in DOS); protected memory is readable,
+writable and executable; a DTA, `50h` descriptor or vector handler that the
+program frees later is not re-checked; each DOS call costs one exception round trip.
 
 Version 2 (this document) drops UEFI from the program interface: the kernel
 loads programs itself and passes the descriptor directly.
@@ -45,6 +89,10 @@ Arguments use `x0` onward, as listed below. Preserve AAPCS64 callee-saved
 registers and 16-byte stack alignment. All structures are little endian.
 The descriptor and its borrowed pointers are valid only during the launch.
 [programs/native.S](programs/native.S) is a standalone executable example.
+C programs use the same ABI through [sdk/include/armdos.h](sdk/include/armdos.h)
+([sdk/README.md](sdk/README.md)); unlike the assembly programs they carry
+`IMAGE_REL_BASED_DIR64` fixups for pointers in data. (Kernels before the SDK
+read `NumberOfRvaAndSizes` from the wrong offset and skipped every fixup.)
 
 Unless specified otherwise, `x1=0` means success; `x1=1` means error with a DOS
 error code in `x0`. Calls may clobber `x0`–`x18`, condition flags and vector
@@ -176,12 +224,20 @@ cannot be read, no disk is offered. `INSTALL.EXE` is the user.
 
 | `x0` | Arguments | Result |
 | --- | --- | --- |
-| 0 | None | Finds the disks; `x0` their count (0 under the native kernel) |
+| 0 | None | Finds the disks; `x0` their count |
 | 1 | `x1` disk, `x2` 32-byte buffer | u64 block size, u64 blocks, u64 flags (1 removable), u64 0 |
 | 2, 3 | `x1` disk, `x2` first block, `x3` blocks, `x4` buffer | Read / write (any alignment; 64 KiB at a time through a kernel buffer). The range must lie on the disk. These bypass the FAT sector cache |
 | 4 | `x1` disk, `x2` first block, `x3` blocks | Attaches that range (a partition) as a drive letter, as a block device driver's unit; `x0` the drive (0 = A:). The same range attached again returns its drive (re-reading its boot record); a range overlapping an attached one fails. Up to 4 per boot. The drive cannot reach outside the range, and a boot record claiming more sectors than the range is not mounted. FORMAT then works on it |
 | 5 | `x1` disk | Flush the disk's write cache |
 | 6 | As 4 | Probe: changes nothing; `x0` the drive 4 would return, or the error it would give |
+
+Under the native kernel the same calls work over the kernel's disk table
+(below): the disks are the registered ones other than the boot disk, in
+registration order; attached ranges share the table of fixed-disk volumes
+mounted at boot (so a disk whose volumes are drive letters cannot be
+repartitioned: error 5), drives start at C:, a disk needs no minimum size,
+subfunction 5 does nothing (writes are complete when they return) and there
+is no MediaId check.
 
 Disk numbers count from 0 in the order of the last subfunction 0 (the
 firmware's order). Each disk's MediaId is recorded by subfunction 0 and each
@@ -243,6 +299,58 @@ wait loop and the entry of every `dos_call` call it. Tabs expand to 8
 columns, ^Z ends a file, a form feed follows each file; a refused byte holds
 printing at that byte and sets the error flag.
 
+### Native disk table and fixed-disk drive letters
+
+After `ExitBootServices` the kernel keeps a table of whole disks
+([src/blk.S](src/blk.S)). `blk_init` registers the boot disk (virtio-blk)
+and every other virtio-blk PCI device; other kernel backends (USB mass
+storage) register theirs with `disk_register`, a kernel-internal call:
+
+| Register | `disk_register` argument |
+| --- | --- |
+| `x0` | `rw` function (below) |
+| `x1` | Sector count |
+| `x2` | Context, passed back to `rw` in `x4` |
+| `x3` | Sector size: 0 (512), or 512–4096, a power of two |
+| `x4` | Flags: bit 1 removable (reported by E0h subfunction 1); bit 0 (the boot disk) is cleared: only the kernel's own boot-disk registration sets it |
+
+It returns `x0` = the disk number with `x1=0`, or `x1=1` with `x0` 4 (table
+full, 8 disks) or 87 (bad argument). Before returning it scans the disk and
+mounts its FAT volumes. `rw` is called as `rw(x0 first sector, x1 count,
+x2 buffer, w3 0 read / 1 write, x4 context)` and returns `x0=0` or nonzero on
+a device error, under AAPCS64 (`x0`–`x18` may be clobbered). The layer
+guarantees `count >= 1`, a range on the disk, a 4 KiB-aligned buffer and at
+most 64 KiB per call. A write must be complete when `rw` returns; nothing
+flushes later.
+
+Scan rules: an MBR's primary partitions of type 01h, 04h, 06h, 0Bh, 0Ch,
+0Eh or EFh and the logical drives of an extended partition (05h, 0Fh); with
+a protective MBR (EEh), the GPT's EFI System and Basic Data partitions; a
+disk whose sector 0 is a FAT boot record is mounted whole. A partition is
+mounted only when it lies on the disk and starts with a FAT boot record; on
+the boot disk the boot volume itself is skipped. Every field is checked
+against the disk size; an EBR chain must move forward and stops after 16
+links; at most 128 GPT entries are read (CRCs are not checked). No part of
+the boot volume's range is mounted again. The scan stops mounting when
+fewer than 4 of the 16 FAT volume slots would be left, so INSTALL (E0h
+subfunction 4) and later attaches always find one.
+
+Drive letters: A: is the boot volume. Fixed-disk volumes take the first free
+letter from C: upward, at boot before `CONFIG.SYS`: the boot disk's other
+partitions, then each further disk in PCI order, partitions in table order.
+B: stays free for the first `CONFIG.SYS` block driver (DOS kept it for the
+second floppy); RAMDRIVE and VDISK then take the letters left after the
+disks. As for block drivers, letters go past LASTDRIVE when needed. Up to
+16 ranges and 16 FAT volumes in all.
+
+Limits: virtio-blk disks are driven in 512-byte sectors; a virtio disk with
+4 KiB logical blocks is not supported. A virtio disk whose request times out
+is marked failed and every later request to it returns a device error. A ROM
+boot (A: in ROM) and the Pi's SD card register no disks, so no further disks
+are scanned there, even on boards with PCI. E0h writes drop the FAT sector
+cache (it is write-through), so no stale sector survives a raw write. Each mounted volume is reported at
+boot as `Drive C: is disk 1, partition 2` (disk 0 is the boot disk; logical
+drives count from 5, GPT entries from 1).
 
 ### Packet driver (E1h, ARM DOS extension)
 

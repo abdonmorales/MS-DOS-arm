@@ -12,23 +12,8 @@ All notable changes to ARM DOS are recorded here. The format follows
   code pages, `/STATUS`; the PL011 baud rate and line control are
   programmed in native mode) and PRINT with a background spooler in the
   kernel (`src/print.S`), through the new kernel extensions E3h and E4h.
-- Continuous integration on every push and pull request, a nightly
-  validate and fuzz run, and a tag-triggered Release workflow that builds
-  the images, the live ISO, the ROM builds and `SHA256SUMS`.
-- GitHub Releases as the home of the images: `tools/fetch_release.py`
-  downloads and verifies them, and `tools/run.py --iso latest` boots the
-  latest live ISO.
-- Fuzzing of the FAT driver, the PE32+ loader, ARM BASIC and COMMAND.
-- Documentation: a command reference (`docs/COMMANDS.md`), an ARM BASIC
-  guide (`docs/BASIC.md`), a programmer's guide (`docs/PROGRAMMING.md`),
-  this changelog and a security policy (`SECURITY.md`).
 
-### Changed
-
-- Disk images and the live ISO are no longer committed to `images/`; they
-  are published as release assets.
-
-## [0.1.0] - 2026-11-27
+## [0.1.0] - 2026-11-28
 
 The first ARM DOS release: MS-DOS 4.0 re-implemented in AArch64 assembly.
 
@@ -72,6 +57,42 @@ The first ARM DOS release: MS-DOS 4.0 re-implemented in AArch64 assembly.
 - Tests: Unicorn unit tests, the QEMU console smoke test in native and
   firmware modes, FAT stress tests, the Pi driver test and ISO/INSTALL
   tests.
+- Continuous integration on every push and pull request, a nightly
+  validate and fuzz run, and a tag-triggered Release workflow that builds
+  the images, the live ISO, the ROM builds and `SHA256SUMS`.
+- GitHub Releases as the home of the images: `tools/fetch_release.py`
+  downloads and verifies them, and `tools/run.py --iso latest` boots the
+  latest live ISO.
+- Fuzzing of the FAT driver, the PE32+ loader, ARM BASIC and COMMAND.
+- Documentation: a command reference (`docs/COMMANDS.md`), an ARM BASIC
+  guide (`docs/BASIC.md`), a programmer's guide (`docs/PROGRAMMING.md`),
+  this changelog and a security policy (`SECURITY.md`).
+- Kernel page tables: read-only kernel code, no-execute data, a guarded
+  null page, and a drop from EL2 to EL1 when the firmware starts at EL2.
+- A framebuffer text console in native mode (UEFI GOP and the Pi mailbox
+  framebuffer).
+- Networking: a virtio-net driver, the E1h packet-driver interface and
+  `TFTP.EXE`.
+- Hardware bring-up aids: `ARMDOS:` boot checkpoints on the UART
+  (`\DEBUG.ON` or `make ARMDOS_DEBUG=1`), a full register dump on native
+  CPU exceptions, and a Raspberry Pi 3 bring-up checklist
+  (`docs/PI3-BRINGUP.md`).
+
+### Changed
+
+- Disk images and the live ISO are no longer committed to `images/`; they
+  are published as release assets.
+
+### Fixed
+
+- PE32+ loader: overlay loads zeroed the wrong address; headers, the
+  optional header and the section table could be read past the end of the
+  file; `SizeOfHeaders` larger than `SizeOfImage` overflowed the image
+  block; an odd relocation block size read past the block (found by
+  fuzzing).
+- FAT driver: a directory whose cluster chain loops on itself made every
+  directory scan quadratic, so one file create took about 25 seconds
+  (found by fuzzing).
 
 ### Removed
 

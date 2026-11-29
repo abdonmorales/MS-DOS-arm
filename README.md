@@ -172,6 +172,7 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | --- | --- |
 | `src/` | The kernel: boot, platform drivers (PL011, virtio-blk, virtio-net, SDHCI), FAT12/16/32, DOS functions, COMMAND, `CONFIG.SYS` |
 | `programs/` | The utilities and ARM BASIC, one `NAME.S` per `NAME.EXE` |
+| `sdk/` | The C SDK for writing native programs: `armdos.h`, a C runtime and a small libc ([sdk/README.md](sdk/README.md)) |
 | `drivers/` | Installable drivers (`ANSI.SYS`, `RAMDRIVE.SYS`, `VDISK.SYS`, `PRINTER.SYS`, `TESTDRV.SYS`) |
 | `data/country/` | The MS-DOS 4.0 country tables (`MKCNTRY.ASM` data segment) that `COUNTRY.SYS` is built from |
 | `fixtures/` | Files copied onto the test disk image (batch files, `CONFIG.SYS`, `PRIMES.BAS`, ...) |
@@ -187,7 +188,7 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | Command | Checks |
 | --- | --- |
 | `make unit` | Host-side unit tests in about 6 seconds: kernel routines run in the Unicorn emulator (`pip install unicorn`) against Python references, and the device tree parser against trees built by `dtc` (device-tree-compiler; skipped without it) |
-| `make smoke` | Boots the test image in QEMU and checks about 330 console commands in native mode, then `fsck.fat` on the disk |
+| `make smoke` | Boots the test image in QEMU and checks about 330 console commands in native mode, then `fsck.fat` on the disk; then a second boot with five more virtio-blk disks (MBR with an extended partition, GPT, corrupt tables, a blank disk) checks `DIR`, `COPY` across drives, `CHKDSK` and a native `INSTALL`, and runs `fsck.fat` on every volume |
 | `make smoke-firmware` | The same checks with ACPI hidden, so the kernel stays in firmware mode |
 | `make fat-test` | Stress-tests `src/fat.S` on FAT12/16/32 images under `qemu-aarch64` (needs `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross`, `qemu-user`) |
 | `make pi-test` | The Pi 3 SD-card and UART drivers, bare metal on QEMU `raspi3b` |
@@ -196,6 +197,7 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `make iso-test` | Live boot as CD and USB stick, `INSTALL` to blank disks, a boot of the installed disk, and a reproducible ISO |
 | `make validate` | Both disk images: FAT checks, payload comparison and a QEMU boot; writes `build/validation.json` |
 | `make rom-test` | Boots the ROM builds in QEMU `virt`: network boot under EDK2 (ACPI and device tree), U-Boot from NOR flash, the Pi build in firmware mode; checks that A: refuses every write, and the Pi images' contents (needs `u-boot-qemu`, `u-boot-tools`) |
+| `make sdk-test` | Builds the C SDK and its example programs (needs `gcc-aarch64-linux-gnu`), runs them under QEMU in both modes and checks the files they write |
 | `make check` | `unit`, `pi-test`, then `smoke` |
 | `make snapshot` | `validate` and `iso-test`, then packages the validated images, ISO and `SHA256SUMS` into `build/release/` (`SNAPSHOT_DIR=`), the asset set of a GitHub Release |
 
@@ -223,8 +225,22 @@ it with `FORMAT d: /SELECT /V:ARMDOS` and copies every file from A: with
   or N at the confirmation, leaves the disks untouched.
 - `INSTALL n /Y` picks disk n without asking, for scripts; `/Y` without a
   disk number is refused.
-- INSTALL needs UEFI boot services, so it runs from the live ISO (or any
-  firmware-mode boot). Under the native kernel it finds no disks.
+- From the live ISO (firmware mode) it offers the disks the firmware
+  offers. Under the native kernel it offers the other virtio-blk disks from
+  the kernel's disk table; a disk whose volumes are already drive letters is
+  refused.
+
+## Fixed disks and drive letters
+
+In native mode the kernel mounts every FAT volume it finds on the boot disk
+(besides A:) and on every other virtio-blk disk: MBR partitions of type 01h,
+04h, 06h, 0Bh, 0Ch, 0Eh and EFh, logical drives in an extended partition,
+GPT EFI System and Basic Data partitions, and unpartitioned FAT disks. They
+take C:, D:, ... at boot, before `CONFIG.SYS`; B: stays free for the first
+RAM disk, and `RAMDRIVE`/`VDISK` drives take the letters after the disks.
+The boot banner lists them (`Drive C: is disk 1, partition 1`). The disk
+table also takes other block backends; see [ABI.md](ABI.md), "Native disk
+table".
 
 The ISO boots on any ARM64 UEFI machine or VM, from a virtual CD or written
 to a USB stick. A Raspberry Pi does not boot it; use the SD-card image or a ROM build
@@ -415,7 +431,9 @@ standard 37-byte layout. These adapt the public contracts of the MS-DOS 4.0
 kernel sources (`CPMIO.ASM`, `HANDLE.ASM`, `FILE.ASM`, `PATH.ASM`,
 `FCBIO.ASM`, `ALLOC.ASM`, `PROC.ASM`, `LOCK.ASM`, `IOCTL.ASM`, `DOSMES.ASM`
 and others) and COMMAND; their internal algorithms were not translated line
-for line.
+for line. Programs can also be written in C with the [SDK](sdk/README.md)
+(`make sdk`): a header for every common function, a start-up file that
+builds `argc`/`argv` and a freestanding libc with `printf` and `FILE *`.
 
 `src/fat.S` implements FAT12, FAT16 and FAT32: cluster chains, FAT
 mirroring, directory growth, VFAT long names with `~N` short aliases, and a
