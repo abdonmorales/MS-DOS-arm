@@ -402,11 +402,25 @@ uc_e0:                          // raw disk services
     cmp x9, #3
     b.ne uc_sp_ok
 2:
+    // The buffer holds blocks of the disk's own size (protected programs
+    // exist only in native mode, where blk.S keeps the disk table). An
+    // unknown disk fails in the call itself, before any transfer.
+    mov x20, x2
+    mov x0, x10
+    bl blk_offered
+    cmn x0, #1
+    b.eq uc_sp_ok
+    address x9, blk_disks
+    add x9, x9, x0, lsl #6
+    ldr x9, [x9, #BLK_BSIZE]
+    ldr x12, [x19, #24]         // x3 blocks
+    ldr x13, [x19, #32]         // x4 buffer
     mov x3, #0x1000
     cmp x12, x3
     b.hi uc_sp_bad
-    lsl x1, x12, #12
+    mul x1, x12, x9
     mov x0, x13
+    mov x2, x20
     bl user_range_ok
     b uc_sp_return
 uc_e1:                          // packet driver: x1 buffer (null: error 87)
