@@ -117,6 +117,24 @@ _start:
     cbz x0, 11f
     say "card: block addressed\r\n"
 11:
+    say "card capacity "
+    address x9, sd_capacity
+    ldr x0, [x9]
+    bl put_hex32
+    say " sectors\r\n"
+    // The bulk read's first 128 KiB run must cross a 512 KiB boundary, so
+    // SDMA has to pause and be resumed (tools/pi_test.py insists on it).
+    address x0, big
+    li x1, 0x1ffff
+    add x1, x0, x1
+    eor x0, x0, x1
+    lsr x0, x0, #19
+    cmp x0, #0
+    cset x19, ne
+    say "bulk buffer crosses 512 KiB: "
+    add x0, x19, #'0'
+    bl putc
+    say "\r\n"
     mov x0, #0                  // MBR (PIO: no DMA set up yet)
     mov x1, #1
     address x2, buffer
@@ -225,6 +243,58 @@ pass:
     bl compare
     cbnz x0, fail_compare
     say "  5-sector unaligned write/read-back matches\r\n"
+    // Read-ahead coherence: read sector S (with DMA this fills the window
+    // S..S+31), write S+1, read S+1: the write must have dropped the window.
+    add x0, x22, #400
+    mov x1, #1
+    address x2, readback
+    mov x3, #0
+    bl sd_rw
+    cbnz x0, fail_read
+    add x0, x22, #401
+    mov x1, #1
+    address x2, pattern
+    mov x3, #1
+    bl sd_rw
+    cbnz x0, fail_write
+    address x0, readback
+    li x1, 512
+    bl clear
+    add x0, x22, #401
+    mov x1, #1
+    address x2, readback
+    mov x3, #0
+    bl sd_rw
+    cbnz x0, fail_read
+    address x0, pattern
+    address x1, readback
+    li x2, 512
+    bl compare
+    cbnz x0, fail_compare
+    say "  read/write/read of a cached sector is coherent\r\n"
+    // The card's last sector: read-ahead must stop at the capacity, and a
+    // DMA mode must survive it.
+    address x9, sd_capacity
+    ldr x0, [x9]
+    cbz x0, fail_capacity
+    sub x0, x0, #1
+    mov x1, #1
+    address x2, readback
+    mov x3, #0
+    bl sd_rw
+    cbnz x0, fail_read
+    address x9, sd_dma_mode
+    ldr x0, [x9]
+    cmp x0, x21
+    b.ne fail_demoted
+    address x0, readback
+    li x1, 512
+    bl checksum
+    mov x19, x0
+    say "  last sector checksum "
+    mov x0, x19
+    bl put_hex32
+    say "\r\n"
     // The partition's first 2048 sectors in one call ...
     li x0, PART
     li x1, SUM_SECTORS
@@ -303,6 +373,12 @@ fail_mbr:
     b halt
 fail_compare:
     say "SDTEST FAIL compare\r\n"
+    b halt
+fail_capacity:
+    say "SDTEST FAIL no capacity from the CSD\r\n"
+    b halt
+fail_demoted:
+    say "SDTEST FAIL DMA mode dropped\r\n"
     b halt
 fail_sum:
     say "SDTEST FAIL checksum\r\n"

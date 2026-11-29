@@ -487,6 +487,8 @@ platform_go_native:
     stv x2, plat_disk_kind, x3
     b 11f
 10:
+    cmp x0, #1                  // a Pi in firmware mode: no PCI scan either
+    b.ne plat_fail
     ldv x2, plat_ecam
     cbz x2, plat_fail
     b 11f
@@ -859,23 +861,35 @@ plat_acpi_fail:
 // is used only when the boot volume has \NATIVE.ON; otherwise the Pi stays
 // in firmware mode.
 
-// Returns x0 = 0 to run the Pi natively.
+// Returns x0 = 0 to run the Pi natively, 1 when this is not a Pi, 2 for a
+// Pi that stays in firmware mode.
 plat_pi_check:
     frame
     bl plat_pi_model            // src/rpi.S: 3, 4 or not a Pi
     cbz x0, 1f
+    str x0, [sp, #-16]!
     address x0, plat_pi_marker
     mov x1, #0
     bl dos_open
-    cbnz x1, 2f
+    cbnz x1, 3f
     bl dos_close
+    ldr x0, [sp], #16
+    cmp x0, #4
+    b.ne 4f
+    bl plat_pi4_probe           // only now touch the Pi 4's EMMC2
+    cbnz x0, 2f
+4:
     address x0, dbg_msg_pi_native
     bl dbg_mark
     mov x0, #0
     unframe
+3:
+    add sp, sp, #16
 2:
     address x0, dbg_msg_pi_fw
     bl dbg_mark
+    mov x0, #2
+    unframe
 1:
     mov x0, #1
     unframe

@@ -11,7 +11,7 @@
 //   SD slot    Arasan at 3F300000h,       EMMC2 at FE340000h, own pins,
 //              GPIO 48-53 muxed to it     no card-detect line
 //   SD clock   capabilities               mailbox GET_CLOCK_RATE id 12
-//   SD DMA     not advertised (PIO)       ADMA2/SDMA if advertised, bus
+//   SD DMA     none, caps untrusted (PIO)  ADMA2/SDMA if advertised, bus
 //                                         address = physical, kept < 1 GiB
 
 .equ RPI3_PERI, 0x3f000000
@@ -27,11 +27,10 @@
 
 .section .text
 
-// Before ExitBootServices. Returns x0 = 3 or 4 for a Raspberry Pi of that
-// model, else 0. The console UART (ACPI SPCR) gives the peripheral window;
-// a Pi 4 must also have a Cortex-A72 and an EMMC2 register block that
-// reads like an SDHCI (spec version 1.00-4.20, capabilities not all 0 or
-// all 1), so a board that only happens to have a UART there is left alone.
+// Returns x0 = 3 or 4 for a Raspberry Pi of that model, else 0, without
+// touching any device: the console UART (ACPI SPCR) gives the peripheral
+// window, and a Pi 4 must also have a Cortex-A72. plat_pi4_probe checks
+// its EMMC2 once the card has opted in.
 plat_pi_model:
     adrp x0, plat_uart
     ldr x0, [x0, :lo12:plat_uart]
@@ -51,6 +50,17 @@ plat_pi_model:
     mov x3, #0xd08
     cmp x2, x3
     b.ne 9f
+    mov x0, #4
+    ret
+9:
+    mov x0, #0
+    ret
+
+// Before ExitBootServices, on a Pi 4 with \NATIVE.ON. Returns x0 = 0 when
+// the EMMC2 register block reads like an SDHCI (spec version 1.00-4.20,
+// capabilities not all 0 or all 1), else 1: a board that only happens to
+// have a UART in that window is left in firmware mode.
+plat_pi4_probe:
     movz x1, #(RPI4_EMMC2 & 0xffff)
     movk x1, #(RPI4_EMMC2 >> 16), lsl #16
     ldr w2, [x1, #SD_VERSION]
@@ -61,10 +71,10 @@ plat_pi_model:
     cbz w2, 9f
     cmn w2, #1
     b.eq 9f
-    mov x0, #4
+    mov x0, #0
     ret
 9:
-    mov x0, #0
+    mov x0, #1
     ret
 
 // Before ExitBootServices: pages for SD DMA below RPI_DMA_LIMIT (the
@@ -107,10 +117,12 @@ plat_pi_sd_start:
     mov x2, #SD_F_GPIO
     bl sd_init
     cbnz x0, 9f
-    // The Arasan advertises no DMA; if one ever did, VideoCore bus
-    // addresses are physical | C0000000h, for the first 1 GiB only.
+    // PIO only: the BCM2835 Arasan's capabilities register is not to be
+    // trusted (Linux overrides it with no DMA). Without DMA sd_dma_setup
+    // just records the area. (VideoCore bus addresses would be physical |
+    // C0000000h, first 1 GiB.)
     mov x2, #0xc0000000
-    mov x4, #SD_ADMA2
+    mov x4, #SD_PIO
     b 8f
 4:
     mov x20, #0

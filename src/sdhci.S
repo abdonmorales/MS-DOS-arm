@@ -7,10 +7,13 @@
 //
 // Card initialisation, then multi-block transfers (CMD18/CMD25 with
 // auto-CMD12) by ADMA2 or SDMA when the capabilities advertise them and a
-// self-test agrees, otherwise by PIO. A failed DMA transfer drops the
-// driver to PIO for good; a failed multi-block PIO transfer is retried a
-// block at a time. Small reads go through a 16 KiB read-ahead window, so
-// the FAT layer's one-sector reads of a file become one multi-block read.
+// self-test agrees, otherwise by PIO. A DMA transfer that fails where its
+// PIO retry works drops the driver to PIO for good; a failed multi-block
+// PIO transfer is retried a block at a time. With DMA, small reads go
+// through a 16 KiB read-ahead window (never past the card's capacity from
+// the CSD), so the FAT layer's one-sector reads of a file become one
+// multi-block read. The DMA self-test only reads: writing a scratch sector
+// on a user's card is not safe, so DMA writes are first proven by use.
 //
 // The BCM2835 wrapper only takes 32-bit register writes, so every access
 // here is a 32-bit read-modify-write. One data line and a clock of at most
@@ -144,15 +147,17 @@ sd_init:
     mov x0, #1
     br x15
 2:
-    // 3.3 V bus power, SDMA selected, 1-bit bus. Without a card-detect
-    // line the CD test bits (6, 7) report a card so the controller will
-    // talk to it.
-    mov w1, #0x0f00
+    // 3.3 V selected first, then bus power on (the spec's order), SDMA
+    // selected, 1-bit bus. Without a card-detect line the CD test bits
+    // (6, 7) report a card so the controller will talk to it.
+    mov w1, #0x0e00
     address x9, sd_flags
     ldr x2, [x9]
     tbz x2, #1, 21f             // SD_F_CD
     orr w1, w1, #0xc0
 21:
+    str w1, [x10, #SD_CONTROL0]
+    orr w1, w1, #0x100
     str w1, [x10, #SD_CONTROL0]
     movz x0, #(400000 & 0xffff) // identification clock
     movk x0, #(400000 >> 16), lsl #16
@@ -233,6 +238,44 @@ sd_init:
     lsl w1, w1, #16
     address x9, sd_rca
     str x1, [x9]
+    // CMD9: the CSD, for the capacity (read-ahead must stop at the end of
+    // the card). The R2 response sits in RESP0-3 without its CRC byte, so
+    // CSD bit n is response bit n - 8. Unknown capacity stays 0.
+    mov x0, #9
+    mov x2, #SD_R2
+    bl sd_command
+    mov x8, #0
+    cbnz x0, 112f
+    ldr w2, [x10, #SD_RESP0]
+    ldr w3, [x10, #(SD_RESP0 + 4)]
+    orr x2, x2, x3, lsl #32     // response bits 0-63
+    ldr w3, [x10, #(SD_RESP0 + 8)]
+    ldr w4, [x10, #(SD_RESP0 + 12)]
+    orr x3, x3, x4, lsl #32     // response bits 64-127
+    ubfx x4, x3, #54, #2        // CSD_STRUCTURE (CSD 127:126)
+    cmp x4, #1
+    b.hi 112f
+    b.lo 111f
+    ubfx x8, x2, #40, #22       // version 2: C_SIZE (CSD 69:48)
+    add x8, x8, #1
+    lsl x8, x8, #10             // (C_SIZE + 1) * 512 KiB
+    b 112f
+111:
+    lsr x5, x2, #54             // version 1: C_SIZE (CSD 73:62)
+    and x6, x3, #3
+    orr x5, x5, x6, lsl #10
+    ubfx x6, x2, #39, #3        // C_SIZE_MULT (CSD 49:47)
+    ubfx x7, x3, #8, #4         // READ_BL_LEN (CSD 83:80)
+    add x5, x5, #1
+    add x6, x6, x7
+    add x6, x6, #2
+    lsl x8, x5, x6              // bytes
+    lsr x8, x8, #9
+112:
+    address x9, sd_capacity
+    str x8, [x9]
+    address x9, sd_rca
+    ldr x1, [x9]
     mov x0, #7                  // CMD7: select
     mov x2, #SD_R1B
     bl sd_command
@@ -393,8 +436,7 @@ sd_command:
     mov x0, #1
     ret
 9:
-    mov w4, #-1
-    str w4, [x10, #SD_INTERRUPT]
+    sd_reset_lines              // lines stuck busy: clear them for next time
     mov x0, #1
     ret
 
@@ -520,7 +562,7 @@ sd_xfer:
     b.eq 32f
     subs x3, x3, #1
     b.ne 31b
-    b 9f
+    b 8f                        // stuck busy: reset the lines (and stop)
 32:
     mov w4, #-1
     str w4, [x10, #SD_INTERRUPT]
@@ -671,8 +713,7 @@ sd_dma_reach:
 // identity mapped), x1 = its size, x2 = value ORed into a physical address
 // to give the controller's bus address (Pi 3: C0000000h), x3 = first
 // physical address the controller cannot reach, x4 = the highest mode
-// allowed (SD_ADMA2, SD_SDMA, SD_PIO). The area also gives the read-ahead
-// window, so even SD_PIO is worth passing. Picks ADMA2 or SDMA from the
+// allowed (SD_ADMA2, SD_SDMA, SD_PIO). Picks ADMA2 or SDMA from the
 // capabilities, proves it by reading sectors 0-1 both ways, and steps down
 // to PIO when the result differs. Returns x0 = the mode now in use.
 sd_dma_setup:
@@ -836,8 +877,12 @@ sd_span:
     bl sd_copy
     b 6f
 3:
-    address x9, sd_dma_mode     // DMA failed: PIO from now on
-    str xzr, [x9]
+    // DMA failed: retry the run by PIO. Only if that works was DMA to
+    // blame (PIO from then on); a bad sector or the end of the card fails
+    // both ways and leaves DMA alone.
+    address x9, sd_dma_suspect
+    mov x0, #1
+    str x0, [x9]
 4:
     mov x0, x19
     mov x1, x23
@@ -861,6 +906,13 @@ sd_span:
     cmp x24, x23
     b.lo 5b
 6:
+    address x9, sd_dma_suspect
+    ldr x0, [x9]
+    cbz x0, 61f
+    str xzr, [x9]
+    address x9, sd_dma_mode
+    str xzr, [x9]
+61:
     add x19, x19, x23
     add x21, x21, x23, lsl #9
     sub x20, x20, x23
@@ -869,6 +921,8 @@ sd_span:
     mov x0, #0
     b 10f
 9:
+    address x9, sd_dma_suspect
+    str xzr, [x9]
     mov x0, #1
 10:
     ldp x19, x20, [sp, #16]
@@ -878,9 +932,10 @@ sd_span:
     ret
 
 // x0 = partition-relative LBA, x1 = count, x2 = buffer, x3 = 0 read /
-// 1 write (as vio_rw). Reads shorter than the read-ahead window are served
-// from it, refilling it with one multi-block read from the first sector
-// asked for; writes drop it when they overlap. Returns x0 = 0, or 1 on a
+// 1 write (as vio_rw). With DMA, reads shorter than the read-ahead window
+// are served from it, refilling it with one multi-block read from the first
+// sector asked for (clamped to the card's capacity); writes drop it when
+// they overlap. Returns x0 = 0, or 1 on a
 // device error.
 sd_rw:
     stp x29, x30, [sp, #-48]!
@@ -908,7 +963,10 @@ sd_rw:
     str xzr, [x9]
     b 6f
 2:
-    address x9, sd_dma_area
+    // Read-ahead only with DMA: by PIO every sector costs the same CPU
+    // time read now or later, and a window would thrash between the FAT
+    // and the data.
+    address x9, sd_dma_mode
     ldr x6, [x9]
     cbz x6, 6f
     cmp x20, #SD_RA_SECTORS
@@ -923,19 +981,34 @@ sd_rw:
 3:
     address x9, sd_ra_count
     str xzr, [x9]
+    mov x22, #SD_RA_SECTORS     // (x22 = 0, a read: reused for the count)
+    address x9, sd_capacity     // never past the end of the card
+    ldr x6, [x9]
+    cbz x6, 31f
+    subs x7, x6, x19
+    b.ls 32f
+    cmp x7, x22
+    csel x22, x7, x22, lo
+31:
+    cmp x22, x20
+    b.lo 32f
     mov x0, x19
-    mov x1, #SD_RA_SECTORS
+    mov x1, x22
     address x9, sd_dma_area
     ldr x2, [x9]
     add x2, x2, #SD_AREA_RA
     mov x3, #0
     bl sd_span
-    cbnz x0, 6f                 // past the end of the card: read just this
+    cbnz x0, 32f                // read just what was asked for
     address x9, sd_ra_count
-    mov x4, #SD_RA_SECTORS
-    str x4, [x9]
+    str x22, [x9]
     str x19, [x9, #(sd_ra_lba - sd_ra_count)]
     mov x5, x19
+    mov x22, #0
+    b 4f
+32:
+    mov x22, #0
+    b 6f
 4:
     mov x0, x21
     address x9, sd_dma_area
@@ -991,7 +1064,7 @@ sd_mbox_clock:
     orr x7, x7, #0xc0000000
     mov x3, #SD_POLL
 1:
-    ldr w4, [x8, #0x18]         // status: write side full?
+    ldr w4, [x8, #0x38]         // mailbox 1 (ARM -> VC) status: full?
     tbz w4, #31, 2f
     subs x3, x3, #1
     b.ne 1b
@@ -1001,7 +1074,7 @@ sd_mbox_clock:
     str w4, [x8, #0x20]
     mov x3, #SD_POLL
 3:
-    ldr w4, [x8, #0x18]         // status: read side empty?
+    ldr w4, [x8, #0x18]         // mailbox 0 (VC -> ARM) status: empty?
     tbnz w4, #30, 4f
     ldr w4, [x8]
     and w5, w4, #0xf
@@ -1048,4 +1121,6 @@ sd_dma_limit: .skip 8
 sd_bounce_sectors: .skip 8
 sd_ra_count: .skip 8
 sd_ra_lba: .skip 8
+sd_capacity: .skip 8                // sectors, from the CSD; 0 unknown
+sd_dma_suspect: .skip 8
 .section .text

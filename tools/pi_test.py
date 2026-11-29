@@ -102,6 +102,18 @@ def run(board, qemu, kernel, card, directory, pristine):
     sums = [int(s, 16) for s in re.findall(r'bulk checksum ([0-9A-F]{8})', text)]
     if len(sums) != 3 or any(s != want for s in sums):
         raise SystemExit(f'board {board}: checksums {sums}, expected {want:08X}')
+    size = card.stat().st_size // 512
+    capacity = re.search(r'card capacity ([0-9A-F]{8}) sectors', text)
+    if not capacity or int(capacity.group(1), 16) != size:
+        raise SystemExit(f'board {board}: capacity from the CSD is not {size} sectors')
+    with card.open('rb') as f:
+        f.seek((size - 1) * 512)
+        last = checksum(f.read(512))
+    lasts = [int(s, 16) for s in re.findall(r'last sector checksum ([0-9A-F]{8})', text)]
+    if len(lasts) != 3 or any(s != last for s in lasts):
+        raise SystemExit(f'board {board}: last-sector checksums {lasts}, expected {last:08X}')
+    if board == 'zynq' and 'bulk buffer crosses 512 KiB: 1' not in text:
+        raise SystemExit('zynq: the bulk read no longer crosses an SDMA boundary')
     check_card(card, pristine)
     return text
 
@@ -120,6 +132,12 @@ def check_card(card, pristine):
         if data[start:start + len(expect)] != expect:
             raise SystemExit(f'pass {npass}: sectors not written at their address')
         data[start:start + len(expect)] = pristine[start:start + len(expect)]
+        # the read-ahead coherence check writes the pattern's first sector
+        # to sector base + 401
+        start = (WRITE_BASE + 512 * npass + 401) * 512
+        if data[start:start + 512] != expect[:512]:
+            raise SystemExit(f'pass {npass}: coherence sector not written')
+        data[start:start + 512] = pristine[start:start + 512]
     if bytes(data) != pristine[:PART * 512]:
         raise SystemExit('sectors before the partition changed outside the test areas')
 
@@ -164,7 +182,8 @@ def main():
                          f'{int(clock.group(1), 16) if clock else 0} Hz)',
                     'zynq': 'generic SDHCI on QEMU xlnx-zcu102 (ADMA2, SDMA, PIO)'}[board]
             print(f'PASS: {name}: SDSC and SDHC cards, multi-block and read-ahead '
-                  'transfers checked against the card image'
+                  'transfers, read-ahead coherence and the last sector checked '
+                  'against the card image'
                   + (', mini UART and raw checkpoint output on both UARTs'
                      if board != 'zynq' else '') + '.')
 

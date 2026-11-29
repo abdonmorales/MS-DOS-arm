@@ -13,11 +13,13 @@ All notable changes to ARM DOS are recorded here. The format follows
   on EMMC2 (`src/rpi.S`), with the base clock from the firmware mailbox.
   Verified only on QEMU 9.2 `raspi4b` (`make pi4-test`, skipped without a
   QEMU that has that machine).
-- SD driver multi-block transfers (CMD18/CMD25, auto-CMD12) and a read-ahead
-  window for the FAT layer's single-sector reads.
+- SD driver multi-block transfers (CMD18/CMD25, auto-CMD12) and, with DMA, a
+  read-ahead window for the FAT layer's single-sector reads, clamped to the
+  card capacity read from the CSD.
 - SD driver DMA: ADMA2 or SDMA when the controller advertises it, proven by
   a read-back self-test, with cache maintenance, a bounce buffer below 1 GiB
-  and PIO fallback. QEMU's Pi models advertise no DMA, so `make pi-test` also
+  and PIO fallback when a DMA transfer fails but its PIO retry works. The
+  Pi 3 stays on PIO (its controller's capabilities are not trusted). QEMU's Pi models advertise no DMA, so `make pi-test` also
   runs the driver on QEMU `xlnx-zcu102` and checks every write and read
   checksum against the card image on the host.
 
