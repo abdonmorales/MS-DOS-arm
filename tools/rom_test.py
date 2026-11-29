@@ -98,7 +98,7 @@ def boot_checks(s, platform):
     if b'SELFTEST' in banner:
         raise RuntimeError('the write self-test ran on the read-only ROM disk')
     listing = s.command('dir', b'BASIC    EXE')
-    for name in (b'COMMAND', b'DOSTEST', b'TESTDRV', b'TICKDRV', b'BOOTAA64'):
+    for name in (b'COMMAND', b'DOSTEST', b'TESTDRV', b'TICKDRV', b'BRKTEST', b'BOOTAA64'):
         if name in listing:
             raise RuntimeError(f'{name!r} should not be on the ROM disk')
     s.command('vol', b'ARMDOS ROM')

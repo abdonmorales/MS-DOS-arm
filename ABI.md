@@ -346,10 +346,12 @@ In native mode on QEMU `virt` the console is interrupt driven (src/irq.S), so
 Ctrl-C also stops a program that makes no DOS calls at all. With BREAK ON,
 a Ctrl-C that arrives while a program runs is acted on as soon as a timer or
 console interrupt finds the CPU in the program's own code (no DOS call in
-progress): the kernel echoes `^C` and calls vector 23h exactly as above, in
-the program's context, then either resumes the program with every register
-(integer and FP/SIMD) and the flags intact, or ends it with termination type
-1 (`4Dh` returns 0100h, ERRORLEVEL 0). A Ctrl-C that lands during a DOS call
+progress; for a protected program, the CPU at EL0): the kernel echoes `^C`
+and calls vector 23h exactly as above (a protected program's handler runs
+at EL0 on its own stack, a kernel-access program's at EL1), then either
+resumes the program with every register (integer and FP/SIMD), the flags
+and its stack pointer intact, or ends it with termination type 1 (`4Dh`
+returns 0100h, ERRORLEVEL 0). A Ctrl-C that lands during a DOS call
 waits for the existing checks in that call or for the next such interrupt.
 With BREAK OFF only the DOS checks (console I/O) see Ctrl-C, as in DOS 4.0.
 Unlike DOS 4.0, with BREAK ON this also stops a program that reads Ctrl-C
@@ -371,7 +373,10 @@ or `x1=1`, `x0=8` when the table is full. `tick_hook_unregister(x0 function)`
 removes one (`x1=1` if it was not registered). After the hooks, the kernel's
 weak `print_spool_poll` is called the same way when a spooler is linked in.
 
-Each callback is called as `f(x0 = tick count)` under AAPCS64 (it may
+Hooks are kernel code: they run at EL1, so only the kernel and `DEVICE=`
+drivers (which always run in the kernel) may register them; programs,
+protected or not, have no way to. Each callback is called as
+`f(x0 = tick count)` under AAPCS64 (it may
 clobber `x0`–`x18`, FP/SIMD registers are saved around the hooks). Hooks run
 at most once per tick, never nested, and only at safe points: from the
 interrupt when it lands in a program's own code (IRQs masked; no DOS call is

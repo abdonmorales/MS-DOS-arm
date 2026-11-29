@@ -893,6 +893,25 @@ def main():
                     raise RuntimeError('Ctrl-C handler did not continue the program')
                 checks += 1
                 command('el', b'code:5')
+                # The same in a protected (EL0) program; its 23h handler
+                # runs at EL0.
+                keys(b'brktest\r', b'SPIN>')
+                time.sleep(0.3)
+                if b'^C' not in keys(b'\x03', b'A:\\>'):
+                    raise RuntimeError('Ctrl-C did not stop an EL0 program')
+                checks += 1
+                command('el', b'code:0')
+                keys(b'brktest loop\r', b'SPIN>')
+                time.sleep(0.3)
+                if b'EL0 BREAK OK' not in keys(b'\x03', b'A:\\>'):
+                    raise RuntimeError('Ctrl-C in an EL0 loop: wrong termination type')
+                checks += 1
+                keys(b'brktest handler\r', b'HANDLER>')
+                time.sleep(0.3)
+                if b'EL0 HANDLER CONTINUED' not in keys(b'\x03', b'A:\\>'):
+                    raise RuntimeError('EL0 Ctrl-C handler did not continue the program')
+                checks += 1
+                command('el', b'code:5')
                 command('break off')
                 command('del EL.BAT')
             # Tick hooks: TICKDRV.SYS counts its hook's calls.
