@@ -71,6 +71,10 @@ The first ARM DOS release: MS-DOS 4.0 re-implemented in AArch64 assembly.
   null page, and a drop from EL2 to EL1 when the firmware starts at EL2.
 - A framebuffer text console in native mode (UEFI GOP and the Pi mailbox
   framebuffer).
+- Fixed disks: extra partitions and virtio disks mount as C:, D: and on,
+  and INSTALL works natively.
+- DATE and TIME persist in the real-time clock (PL031 natively, UEFI
+  SetTime in firmware mode).
 - Networking: a virtio-net driver, the E1h packet-driver interface and
   `TFTP.EXE`.
 - Hardware bring-up aids: `ARMDOS:` boot checkpoints on the UART
