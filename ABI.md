@@ -50,7 +50,7 @@ version 2 of this ABI. Only a program started by COMMAND, CONFIG.SYS or
 another kernel-access program gets this mode: a protected program's children
 are always protected, so a program cannot escape by starting one. In ARM DOS
 these use it: APPEND, ASSIGN, BACKUP, CHKDSK, DISKCOMP, DISKCOPY, FORMAT,
-INSTALL (it runs FORMAT), JOIN, LABEL, MEM, RECOVER, RESTORE, SUBST, SYS, DOSTEST. Drivers loaded by
+INSTALL (it starts FORMAT), JOIN, LABEL, MEM, RECOVER, RESTORE, SUBST, SYS, DOSTEST. Drivers loaded by
 `DEVICE=` always run in the kernel.
 
 Trade-offs: protection is between the kernel and programs, not between

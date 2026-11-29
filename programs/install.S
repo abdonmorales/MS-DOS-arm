@@ -1,9 +1,4 @@
 // SPDX-License-Identifier: MIT
-
-// ARM DOS kernel access: INSTALL runs FORMAT, which edits kernel tables, and
-// a protected program's children are always protected (ABI.md).
-.globl __armdos_kernel_access
-.set __armdos_kernel_access, 1
 // INSTALL [disk] [/Y]: puts ARM DOS on a writable disk, as DOS 4's SELECT
 // did. Run from the live ISO's prompt (firmware mode: the disks the firmware
 // offers) or under the native kernel (the virtio-blk disks other than the
@@ -14,6 +9,10 @@
 // \EFI\BOOT\BOOTAA64.EFI included. The disk then boots ARM DOS on any ARM64
 // UEFI machine. /Y skips the confirmation, for scripts; it needs the disk
 // number, so nothing is erased by default.
+// Kernel access: INSTALL starts FORMAT /SELECT, which reads the kernel's
+// drive table; a protected parent would make FORMAT protected too (ABI.md).
+.globl __armdos_kernel_access
+.set __armdos_kernel_access, 1
 .include "lib.inc"
 .equ PART_MAX_MIB, 2000         // FORMAT's FAT16 limit is just under 2 GiB
 .equ ZERO_BUF, 65536
