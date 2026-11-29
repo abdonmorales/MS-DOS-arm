@@ -641,10 +641,11 @@ proc_call_el0:
     stv x2, el0_ctx, x4
     mov x4, #1
     stv x4, cur_el0, x5
-    msr sp_el0, x3
-    msr elr_el1, x0
     mrs x4, daif                // EL0t with the current interrupt mask
     and x4, x4, #0x3c0
+    msr daifset, #2             // an interrupt here would replace ELR/SPSR
+    msr sp_el0, x3
+    msr elr_el1, x0
     msr spsr_el1, x4
     mov x0, x1
     address x30, user_return
