@@ -207,6 +207,9 @@ def multidisk_session(args, directory, image):
             if expected in cleaned:
                 return cleaned.replace(b'\r', b'')
             if b'CPU exception' in cleaned or b'Synchronous Exception' in cleaned:
+                time.sleep(0.3)
+                for key, _ in selector.select(timeout=0.2):
+                    output.extend(os.read(key.fileobj.fileno(), 8192))
                 raise RuntimeError('Fault in the multi-disk session: ' +
                                    output[-400:].decode(errors='replace'))
         raise RuntimeError('Timed out waiting for ' + repr(expected) + ' (multi-disk session)')

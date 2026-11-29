@@ -405,8 +405,18 @@ uc_e0:                          // raw disk services
     mov x3, #0x1000
     cmp x12, x3
     b.hi uc_sp_bad
-    lsl x1, x12, #12
-    mov x0, x13
+    // The transfer is blocks * the disk's own block size; checking a fixed
+    // 4096 per block refused INSTALL's 512-byte-sector buffers.
+    mov x20, x2
+    mov x21, x13
+    str x12, [sp, #-16]!
+    mov x0, x10
+    bl disk_block_size
+    ldr x12, [sp], #16
+    cbz x0, uc_sp_ok            // no such disk: E0h fails before any access
+    mul x1, x12, x0
+    mov x0, x21
+    mov x2, x20
     bl user_range_ok
     b uc_sp_return
 uc_e1:                          // packet driver: x1 buffer (null: error 87)
