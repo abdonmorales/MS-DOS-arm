@@ -31,7 +31,6 @@
 // another DOS call and never nested.
 
 .equ IRQ_FRAME, 288
-.equ IRQ_VECTOR_BLOCK, 256      // what each vector in src/platform.S reserves
 .equ IRQ_HZ, 100
 .equ IRQ_RING, 256
 .equ IRQ_HOOKS, 4
@@ -42,12 +41,12 @@
 .section .text
 
 // ---------------------------------------------------------------------------
-// Entry: sp points to the vector's IRQ_VECTOR_BLOCK bytes (x0/x1 at [sp]),
+// Entry: sp points to the vector's PLAT_VECTOR_FRAME bytes (x0/x1 at [sp]),
 // x0 = the vector index.
 irq_entry:
-    sub sp, sp, #(IRQ_FRAME - IRQ_VECTOR_BLOCK)
+    sub sp, sp, #(IRQ_FRAME - PLAT_VECTOR_FRAME)
     stp x2, x3, [sp, #16]
-    ldp x2, x3, [sp, #(IRQ_FRAME - IRQ_VECTOR_BLOCK)]
+    ldp x2, x3, [sp, #(IRQ_FRAME - PLAT_VECTOR_FRAME)]
     stp x2, x3, [sp, #0]
     stp x4, x5, [sp, #32]
     stp x6, x7, [sp, #48]

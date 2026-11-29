@@ -609,6 +609,8 @@ fcb_block_io:
     mov x0, #0
     b fcb_block_return
 1:
+    umulh x26, x20, x22         // a count that overflows cannot fit
+    cbnz x26, fcb_block_dta
     mul x26, x20, x22           // bytes requested
     address x9, current_dta_capacity
     ldr x9, [x9]

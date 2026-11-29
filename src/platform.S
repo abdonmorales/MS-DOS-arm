@@ -1332,11 +1332,12 @@ vio_rw:
 // Exceptions. A fault in a native program terminates that program; a fault
 // in the kernel itself is reported and halts.
 
+.equ PLAT_VECTOR_FRAME, 256         // el0_sync (src/el0.S) undoes this
 .balign 2048
 plat_vectors:
 .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15
 .balign 128
-    sub sp, sp, #256            // x0-x30, dumped by dbg_exception (IRQ_VECTOR_BLOCK)
+    sub sp, sp, #PLAT_VECTOR_FRAME // x0-x30, dumped by dbg_exception
     stp x0, x1, [sp]
     mov x0, #\n
     b plat_exception
@@ -1347,6 +1348,9 @@ plat_exception:
     b.eq irq_entry
     cmp x0, #9                  // IRQ from a lower EL
     b.eq irq_entry
+    cmp x0, #8                  // synchronous from EL0: SVC or fault
+    b.eq el0_sync
+plat_exception_fault:
     stp x2, x3, [sp, #16]
     stp x4, x5, [sp, #32]
     stp x6, x7, [sp, #48]
