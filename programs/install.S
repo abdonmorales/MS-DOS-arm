@@ -9,6 +9,10 @@
 // \EFI\BOOT\BOOTAA64.EFI included. The disk then boots ARM DOS on any ARM64
 // UEFI machine. /Y skips the confirmation, for scripts; it needs the disk
 // number, so nothing is erased by default.
+// Kernel access: it runs FORMAT, which needs it, and a protected program's
+// children are always protected.
+.globl __armdos_kernel_access
+.set __armdos_kernel_access, 1
 .include "lib.inc"
 .equ PART_MAX_MIB, 2000         // FORMAT's FAT16 limit is just under 2 GiB
 .equ ZERO_BUF, 65536
