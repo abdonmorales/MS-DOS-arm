@@ -2,6 +2,7 @@
 // Native PE32+ AArch64 process ABI. The kernel loads and relocates images
 // itself; a program's entry point receives x0 = ARMDOS64 process descriptor.
 .equ PROCESS_FRAME_SIZE, 896    // +704: proc_call context, +816: saved state
+                                // (+888: the parent's irq_kernel_depth)
 .section .text
 
 // 4Bh: x0 = path, x1 = command tail, x2 = mode.
@@ -426,6 +427,10 @@ dos_exec:
     ldrb w1, [x0, #SDA_INDOS]
     str x1, [x26, #856]
     strb wzr, [x0, #SDA_INDOS]  // the child runs outside DOS
+    address x0, irq_kernel_depth
+    ldr x1, [x0]                // the parent's DOS calls in progress
+    str x1, [x26, #888]
+    str xzr, [x0]               // the child starts outside any call
     mov x3, #0
     cbz x21, 3f
     ldr x1, [x26, #872]         // the image, rounded to its arena granules
@@ -445,6 +450,16 @@ dos_exec:
     add x2, x26, #704
     bl proc_call
     mov x24, x0
+    address x0, irq_kernel_depth    // however the child ended
+    ldr x1, [x26, #888]
+    str x1, [x0]
+    address x0, irq_hook_busy   // a hook the child's end cut short
+    str xzr, [x0]
+    address x0, irq_active      // a CPU exception or a break from an
+    ldr x0, [x0]                // interrupt unwinds with IRQs masked
+    cbz x0, 10f
+    msr daifclr, #2
+10:
     ldr x0, [x26, #880]
     stv x0, el0_page, x1
     ldr x27, [x26, #848]        // 1 Ctrl-C, 3 stay resident
@@ -626,10 +641,11 @@ proc_call_el0:
     stv x2, el0_ctx, x4
     mov x4, #1
     stv x4, cur_el0, x5
-    msr sp_el0, x3
-    msr elr_el1, x0
     mrs x4, daif                // EL0t with the current interrupt mask
     and x4, x4, #0x3c0
+    msr daifset, #2             // an interrupt here would replace ELR/SPSR
+    msr sp_el0, x3
+    msr elr_el1, x0
     msr spsr_el1, x4
     mov x0, x1
     address x30, user_return
