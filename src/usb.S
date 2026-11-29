@@ -1542,8 +1542,8 @@ usb_msc_sectors: .skip 8        // capacity in 512-byte sectors (0: no disk)
 // ---------------------------------------------------------------------------
 // Kernel glue. platform_go_native calls usb_reserve while boot services
 // still run; efi_main calls usb_boot once native, and usb_mount after
-// CONFIG.SYS so the USB disk takes the next drive letter after the
-// DEVICE= drives. In firmware mode none of this runs.
+// CONFIG.SYS so the USB disk's volumes take the next drive letters after
+// the fixed disks and the DEVICE= drives. In firmware mode none of this runs.
 
 // Sets aside the DMA pool (EfiLoaderData pages survive ExitBootServices).
 usb_reserve:
@@ -1599,118 +1599,33 @@ usb_boot:
 9:
     unframe
 
-// Mounts the USB disk's first FAT partition (or an unpartitioned FAT
-// volume) as the next free drive letter.
+// Registers the USB disk with the disk table (src/blk.S), which scans its
+// partitions and mounts its FAT volumes as the next free drive letters.
+// Called after CONFIG.SYS, so the letters follow the DEVICE= drives.
 usb_mount:
-    enter
-    ldv x2, usb_msc_sectors
-    cbz x2, 9f
-    ldv x19, usb_bounce         // sector 0, read into the bounce buffer's
-    add x19, x19, #(USB_BOUNCE / 2)     // upper half (usb_msc_rw uses the lower)
-    mov x0, #0
-    mov x1, #1
-    mov x2, x19
-    mov x3, #0
-    bl usb_msc_rw
-    cbnz x0, 8f
-    ldrb w2, [x19, #510]
-    cmp w2, #0x55
-    b.ne 8f
-    ldrb w2, [x19, #511]
-    cmp w2, #0xaa
-    b.ne 8f
-    mov x20, #0                 // start
-    ldv x21, usb_msc_sectors    // length
-    ldrb w2, [x19]              // a boot sector (jump) rather than an MBR?
-    cmp w2, #0xeb
-    b.eq 4f
-    cmp w2, #0xe9
-    b.eq 4f
-    mov x22, #0
-1:
-    mov x2, #16
-    mov x3, #0x1be
-    madd x2, x22, x2, x3
-    add x3, x19, x2
-    ldrb w4, [x3, #4]           // FAT types: 01 04 06 0B 0C 0E, EF (ESP)
-    cmp w4, #1
-    b.eq 2f
-    cmp w4, #4
-    b.eq 2f
-    cmp w4, #6
-    b.eq 2f
-    cmp w4, #0x0b
-    b.eq 2f
-    cmp w4, #0x0c
-    b.eq 2f
-    cmp w4, #0x0e
-    b.eq 2f
-    cmp w4, #0xef
-    b.ne 3f
-2:
-    mov x23, x3
-    add x0, x23, #8
-    bl plat_ld32
-    mov x20, x0
-    add x0, x23, #12
-    bl plat_ld32
-    mov x21, x0
-    cbz x21, 3f
-    adds x2, x20, x21
-    b.cs 3f
-    ldv x3, usb_msc_sectors
-    cmp x2, x3
-    b.ls 4f
-3:
-    add x22, x22, #1
-    cmp x22, #4
-    b.lo 1b
-    b 8f
-4:
-    stv x20, usb_part_start, x2
-    stv x21, usb_part_len, x2
-    address x0, usb_part_rw
-    mov x1, #512
-    mov x2, x21
-    bl drive_add_block
+    frame
+    ldv x1, usb_msc_sectors
+    cbz x1, 9f
+    address x0, usb_msc_rw      // rw(x0 first, x1 count, x2 buffer, w3, x4 ctx)
+    ldv x2, usb_msc_dev         // context (unused: one USB disk)
+    mov x3, #512
+    mov x4, #2                  // removable
+    bl disk_register
     cbnz x1, 8f
-    mov x19, x0
-    usb_say "USB: disk is drive "
-    add x0, x19, #'A'
-    bl usb_putc
-    usb_say ":\r\n"
-    leave
+    str x0, [sp, #-16]!
+    usb_say "USB: storage is disk "
+    ldr x0, [sp], #16
+    bl usb_print_dec
+    usb_say "\r\n"
+    unframe
 8:
-    usb_say "USB: no FAT volume on the disk\r\n"
+    usb_say "USB: storage not added to the disk table\r\n"
 9:
-    leave
-
-// Block driver entry for the drive table: x0 = sector in the partition,
-// x1 = buffer, x2 = count, x3 = 1 to write. Returns x0 = 0.
-usb_part_rw:
-    ldv x9, usb_part_len
-    adds x10, x0, x2
-    b.cs 1f
-    cmp x10, x9
-    b.hi 1f
-    ldv x9, usb_part_start
-    add x0, x0, x9
-    mov x9, x1
-    mov x1, x2
-    mov x2, x9
-    b usb_msc_rw
-1:
-    mov x0, #1
-    ret
+    unframe
 
 usb_puts:
     b puts
 usb_putc:
     b plat_putc
 
-.section .bss
-.balign 8
-usb_part_start: .skip 8
-usb_part_len: .skip 8
-.section .text
 .endif

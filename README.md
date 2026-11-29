@@ -459,8 +459,9 @@ USB (native mode only, polled): `src/xhci.S` drives a PCI xHCI controller
 HID boot-protocol keyboard and USB mass storage (Bulk-Only Transport, SCSI,
 512-byte sectors). The keyboard is read after the serial UART; keys arrive as
 a terminal would send them (cursor and function keys as VT220 escape
-sequences, Ctrl-C as 03h). A USB disk's first FAT partition becomes the next
-free drive letter after the `CONFIG.SYS` drives. Devices are found once at
+sequences, Ctrl-C as 03h). A USB disk joins the disk table after `CONFIG.SYS`
+(removable), so its FAT volumes take the next free letters after the fixed
+disks and the `CONFIG.SYS` drives. Devices are found once at
 boot (no hot-plug). With QEMU, add for example `-device qemu-xhci -device
 usb-kbd -drive file=usb.img,if=none,id=u,format=raw -device
 usb-storage,drive=u`.

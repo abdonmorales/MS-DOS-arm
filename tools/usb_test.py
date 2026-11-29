@@ -174,9 +174,13 @@ def boot(machine, hub):
             raise RuntimeError(f'boot output lacks {needed!r}:\n' + text.decode(errors='replace'))
     if hub and b'USB: hub with' not in text:
         raise RuntimeError('the hub was not enumerated')
-    found = re.search(rb'USB: disk is drive ([A-Z]):', text)
+    disk = re.search(rb'USB: storage is disk (\d+)', text)
+    if not disk:
+        raise RuntimeError('the USB disk was not registered:\n' + text.decode(errors='replace'))
+    found = re.search(rb'Drive ([A-Z]): is disk ' + disk.group(1) + rb', partition 1', text)
     if not found:
-        raise RuntimeError('the USB disk was not given a drive letter')
+        raise RuntimeError('the USB disk was not given a drive letter:\n'
+                           + text.decode(errors='replace'))
     return found.group(1).decode()
 
 
@@ -274,7 +278,7 @@ def main():
         try:
             started = time.monotonic()
             text = machine.until(b'A:\\>', timeout=45)
-            if b'not ready' not in text or b'USB: disk is drive' in text:
+            if b'not ready' not in text or b'USB: storage is disk' in text:
                 raise RuntimeError('an empty USB drive was not refused:\n'
                                    + text.decode(errors='replace'))
             if time.monotonic() - started > 40:
