@@ -173,7 +173,7 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `src/` | The kernel: boot, platform drivers (PL011, virtio-blk, virtio-net, SDHCI), FAT12/16/32, DOS functions, COMMAND, `CONFIG.SYS` |
 | `programs/` | The utilities and ARM BASIC, one `NAME.S` per `NAME.EXE` |
 | `sdk/` | The C SDK for writing native programs: `armdos.h`, a C runtime and a small libc ([sdk/README.md](sdk/README.md)) |
-| `drivers/` | Installable drivers (`ANSI.SYS`, `RAMDRIVE.SYS`, `VDISK.SYS`, `PRINTER.SYS`, `TESTDRV.SYS`) |
+| `drivers/` | Installable drivers (`ANSI.SYS`, `RAMDRIVE.SYS`, `VDISK.SYS`, `PRINTER.SYS`, `TESTDRV.SYS`, `TICKDRV.SYS`) |
 | `data/country/` | The MS-DOS 4.0 country tables (`MKCNTRY.ASM` data segment) that `COUNTRY.SYS` is built from |
 | `fixtures/` | Files copied onto the test disk image (batch files, `CONFIG.SYS`, `PRIMES.BAS`, ...) |
 | `tools/` | Image, ISO and PE32+ packagers, the QEMU launcher and the test drivers |
@@ -412,7 +412,8 @@ not yet on a physical board.**
 UEFI is only the boot loader. At startup the kernel finds its console UART
 (ACPI SPCR) and its boot disk (ACPI MCFG, PCI ECAM, virtio-blk), reserves its
 memory, calls `ExitBootServices` and owns the machine from then on: its own
-exception vectors, polled PL011 console, virtio-blk driver, FAT12/16/32
+exception vectors, interrupt-driven PL011 console and 100 Hz timer tick
+(GICv2 or GICv3, `src/irq.S`), virtio-blk driver, FAT12/16/32
 filesystem (`src/fat.S`), memory arena and PE32+ program loader
 (`src/platform.S`, `src/process.S`). On boards it has no drivers for, it
 stays in firmware mode and uses UEFI for the console, memory and sectors; the

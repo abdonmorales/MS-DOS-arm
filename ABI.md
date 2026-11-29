@@ -51,7 +51,7 @@ version 2 of this ABI. Only a program started by COMMAND, CONFIG.SYS or
 another kernel-access program gets this mode: a protected program's children
 are always protected, so a program cannot escape by starting one. In ARM DOS
 these use it: APPEND, ASSIGN, BACKUP, CHKDSK, DISKCOMP, DISKCOPY, FORMAT,
-INSTALL (it runs FORMAT), JOIN, LABEL, MEM, RECOVER, RESTORE, SUBST, SYS, DOSTEST. Drivers loaded by
+INSTALL (it starts FORMAT), JOIN, LABEL, MEM, RECOVER, RESTORE, SUBST, SYS, DOSTEST. Drivers loaded by
 `DEVICE=` always run in the kernel.
 
 Trade-offs: protection is between the kernel and programs, not between
@@ -397,6 +397,52 @@ calls vector 23h if set (returning `x0=0` continues); otherwise it ends the
 running program with termination type 1. At the shell prompt it discards the
 line.
 
+In native mode on QEMU `virt` the console is interrupt driven (src/irq.S), so
+Ctrl-C also stops a program that makes no DOS calls at all. With BREAK ON,
+a Ctrl-C that arrives while a program runs is acted on as soon as a timer or
+console interrupt finds the CPU in the program's own code (no DOS call in
+progress; for a protected program, the CPU at EL0): the kernel echoes `^C`
+and calls vector 23h exactly as above (a protected program's handler runs
+at EL0 on its own stack, a kernel-access program's at EL1), then either
+resumes the program with every register (integer and FP/SIMD), the flags
+and its stack pointer intact, or ends it with termination type 1 (`4Dh`
+returns 0100h, ERRORLEVEL 0). A Ctrl-C that lands during a DOS call
+waits for the existing checks in that call or for the next such interrupt.
+With BREAK OFF only the DOS checks (console I/O) see Ctrl-C, as in DOS 4.0.
+Unlike DOS 4.0, with BREAK ON this also stops a program that reads Ctrl-C
+as data through `06h`/`07h`: such a program should turn BREAK off (`33h`)
+while it wants the key, or install a 23h handler that returns `x0=0`. A 23h
+handler must return (or end the program with `4Ch`); leaving it any other
+way, such as a longjmp back into the program, leaves the kernel counting a
+DOS call in progress, so asynchronous breaks and tick hooks stop for that
+program until it ends. Firmware mode, the Raspberry Pi 3 and the ROM builds
+(no ACPI MADT, so no interrupt controller is found) keep the polled console.
+
+### Timer tick hooks
+
+In native mode on QEMU `virt` an EL1 virtual-timer interrupt ticks at 100 Hz.
+`tick_hook_register(x0 function)` (kernel symbol; installable drivers find
+it at +88 of the init request) adds a callback to a 4-entry table and returns
+`x1=0`, `x0` the slot (registering the same function again returns its slot),
+or `x1=1`, `x0=8` when the table is full. `tick_hook_unregister(x0 function)`
+removes one (`x1=1` if it was not registered). After the hooks, the kernel's
+weak `print_spool_poll` is called the same way when a spooler is linked in.
+
+Hooks are kernel code: they run at EL1, so only the kernel and `DEVICE=`
+drivers (which always run in the kernel) may register them; programs,
+protected or not, have no way to. Each callback is called as
+`f(x0 = tick count)` under AAPCS64 (it may
+clobber `x0`–`x18`, FP/SIMD registers are saved around the hooks). Hooks run
+at most once per tick, never nested, and only at safe points: from the
+interrupt when it lands in a program's own code (IRQs masked; no DOS call is
+in progress), or from the kernel's console-input wait (the INT 28h idle
+point, IRQs enabled; the only DOS call that may be in progress is that
+console read). A hook must return promptly, must not block or wait for
+console input, and must not make console-input DOS calls; file and device
+calls are allowed. Ticks that find no safe point are skipped, not queued
+(the tick count tells how many passed). In firmware mode, on the Pi 3 and
+in the ROM builds nothing ticks and hooks are never called.
+
 ### Open modes, sharing and locks
 
 Access is 0 read, 1 write, 2 both. Sharing is 0 compatibility (treated as deny
@@ -514,6 +560,7 @@ Its entry point is called once with `x0` pointing to a 96-byte init request:
 | 64 | in | Block device: the drive it will get (0 = A:) |
 | 72 | in | `putc(w0 byte)`: the console UART itself |
 | 80 | in | `poll()`: the next key from the UART in `x0`, or 0 (non-blocking) |
+| 88 | in | `tick_hook_register(x0 function)` (see Timer tick hooks) |
 
 A block device (RAMDRIVE.SYS, VDISK.SYS) sets +48 and puts
 `rw(x0 sector, x1 buffer, x2 count, x3 0 read / 1 write)`, returning `x0=0`

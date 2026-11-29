@@ -408,19 +408,18 @@ uc_e0:                          // raw disk services
     mov x3, #0x1000
     cmp x12, x3
     b.hi uc_sp_bad
-    // The buffer holds blocks * the disk's block size (EL0 programs exist
-    // only in native mode: the disk table of src/blk.S).
+    // The transfer is blocks * the disk's own block size; checking a fixed
+    // 4096 per block refused INSTALL's 512-byte-sector buffers.
     mov x20, x2
+    mov x21, x13
+    str x12, [sp, #-16]!
     mov x0, x10
-    bl blk_offered              // keeps x2, x12, x13
-    cmn x0, #1
-    b.eq uc_sp_ok               // no such disk: the call fails with 15
-    address x9, blk_disks
-    add x9, x9, x0, lsl #6
-    ldr x1, [x9, #BLK_BSIZE]
-    mul x1, x1, x12
+    bl disk_block_size
+    ldr x12, [sp], #16
+    cbz x0, uc_sp_ok            // no such disk: E0h fails before any access
+    mul x1, x12, x0
+    mov x0, x21
     mov x2, x20
-    mov x0, x13
     bl user_range_ok
     b uc_sp_return
 uc_e1:                          // packet driver: x1 buffer (null: error 87)

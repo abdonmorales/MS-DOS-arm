@@ -207,6 +207,9 @@ def multidisk_session(args, directory, image):
             if expected in cleaned:
                 return cleaned.replace(b'\r', b'')
             if b'CPU exception' in cleaned or b'Synchronous Exception' in cleaned:
+                time.sleep(0.3)
+                for key, _ in selector.select(timeout=0.2):
+                    output.extend(os.read(key.fileobj.fileno(), 8192))
                 raise RuntimeError('Fault in the multi-disk session: ' +
                                    output[-400:].decode(errors='replace'))
         raise RuntimeError('Timed out waiting for ' + repr(expected) + ' (multi-disk session)')
@@ -942,6 +945,71 @@ def main():
             command('print nosuch.txt', b'File not found - NOSUCH.TXT')
             command('print', b'PRINT queue is empty')
             # ---- end of MODE and PRINT ----
+            # ---- Interrupt-driven Ctrl-C (src/irq.S) -------------------------
+            # Native mode: the PL011 receive interrupt sees 03h while a
+            # program spins without DOS calls; with BREAK ON it ends the
+            # program the DOS way (^C, termination type 1, ERRORLEVEL 0).
+            if args.mode == 'native':
+                command('echo @echo code:%ERRORLEVEL%>EL.BAT')
+                command('break on')
+                for mode, banner in (('spin', b'SPIN>'), ('mixed', b'MIXED>')):
+                    keys(f'dostest {mode}\r'.encode(), banner)
+                    time.sleep(0.3)
+                    if b'^C' not in keys(b'\x03', b'A:\\>'):
+                        raise RuntimeError('Ctrl-C did not stop dostest ' + mode)
+                    checks += 1
+                    command('el', b'code:0')
+                keys(b'dostest loop\r', b'SPIN>')
+                time.sleep(0.3)
+                if b'SPIN BREAK OK' not in keys(b'\x03', b'A:\\>'):
+                    raise RuntimeError('Ctrl-C in a tight loop: wrong termination type')
+                checks += 1
+                # A program's 23h handler continues; registers survive.
+                keys(b'dostest handler\r', b'HANDLER>')
+                time.sleep(0.3)
+                if b'HANDLER CONTINUED' not in keys(b'\x03', b'A:\\>'):
+                    raise RuntimeError('Ctrl-C handler did not continue the program')
+                checks += 1
+                command('el', b'code:5')
+                # The same in a protected (EL0) program; its 23h handler
+                # runs at EL0.
+                keys(b'brktest\r', b'SPIN>')
+                time.sleep(0.3)
+                if b'^C' not in keys(b'\x03', b'A:\\>'):
+                    raise RuntimeError('Ctrl-C did not stop an EL0 program')
+                checks += 1
+                command('el', b'code:0')
+                keys(b'brktest loop\r', b'SPIN>')
+                time.sleep(0.3)
+                if b'EL0 BREAK OK' not in keys(b'\x03', b'A:\\>'):
+                    raise RuntimeError('Ctrl-C in an EL0 loop: wrong termination type')
+                checks += 1
+                keys(b'brktest handler\r', b'HANDLER>')
+                time.sleep(0.3)
+                if b'EL0 HANDLER CONTINUED' not in keys(b'\x03', b'A:\\>'):
+                    raise RuntimeError('EL0 Ctrl-C handler did not continue the program')
+                checks += 1
+                command('el', b'code:5')
+                command('break off')
+                command('del EL.BAT')
+            # Tick hooks: TICKDRV.SYS counts its hook's calls.
+            command('type TICKS', b'TICKS OK' if args.mode == 'native' else b'NO TICKS')
+            # ARM BASIC: Break in a one-line GOTO loop and a FOR loop.
+            command('basic', b'Ok', prompt=b'Ok\r\n')
+            command('10 GOTO 10', prompt=b'GOTO 10')
+            keys(b'RUN\r', b'RUN')
+            time.sleep(0.5)
+            if b'Break in 10' not in keys(b'\x03', b'Ok\r\n'):
+                raise RuntimeError('Ctrl-C did not stop 10 GOTO 10')
+            checks += 1
+            command('10 FOR I=1 TO 9000000000: NEXT', prompt=b'NEXT')
+            keys(b'RUN\r', b'RUN')
+            time.sleep(0.5)
+            if b'Break in 10' not in keys(b'\x03', b'Ok\r\n'):
+                raise RuntimeError('Ctrl-C did not stop a FOR loop')
+            checks += 1
+            command('SYSTEM')
+            # ---- end of interrupt-driven Ctrl-C checks ----------------------
             # The UEFI console shows ESC as '?': ANSI sequences must become
             # ConOut calls in firmware mode, never reach it as text (checked
             # in both modes so `check` and `validate` cover it).
