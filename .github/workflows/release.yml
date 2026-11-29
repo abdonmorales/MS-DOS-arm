@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing tag to (re)build and publish, e.g. v1.0.0 (only tags that contain .github/actions/setup, i.e. made after the CI PR)
+        description: Tag to build and publish, e.g. v1.0.0. An existing tag is rebuilt (only tags that contain .github/actions/setup); a new tag is created at the head of the branch this run is dispatched from
         required: true
 
 permissions:
@@ -28,7 +28,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0              # tags, to rebuild an existing one
 
       - name: Resolve the tag
         id: tag
@@ -37,8 +37,15 @@ jobs:
         run: |
           tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
           case "$tag" in v*) ;; *) echo "::error::tag '$tag' does not start with v"; exit 1;; esac
+          # Dispatch with an existing tag: build exactly that commit. With a
+          # new tag: build the dispatched branch head, and the release step
+          # creates the tag there (target_commitish below).
+          if [ -n "$INPUT_TAG" ] && git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            git checkout -q "refs/tags/$tag"
+          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - uses: ./.github/actions/setup
         with:
@@ -138,6 +145,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
+          target_commitish: ${{ steps.tag.outputs.sha }}
           name: ARM DOS ${{ steps.tag.outputs.tag }}
           body_path: build/release-notes.md
           generate_release_notes: ${{ steps.notes.outputs.generate == 'true' }}
