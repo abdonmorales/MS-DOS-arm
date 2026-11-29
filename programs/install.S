@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: MIT
+
+// ARM DOS kernel access: INSTALL runs FORMAT, which edits kernel tables, and
+// a protected program's children are always protected (ABI.md).
+.globl __armdos_kernel_access
+.set __armdos_kernel_access, 1
 // INSTALL [disk] [/Y]: puts ARM DOS on a writable disk, as DOS 4's SELECT
 // did. Run from the live ISO's prompt (firmware mode: the disks the firmware
 // offers) or under the native kernel (the virtio-blk disks other than the
