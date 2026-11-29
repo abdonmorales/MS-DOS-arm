@@ -162,6 +162,16 @@ program_check_r:
 program_print:
     cbz x20, 3f
     ldrb w0, [x20]
+    cmp w0, #'s'                // "svc": many DOS calls in a row
+    b.ne 10f
+    mov x21, #10000
+11:
+    mov w8, #0x30
+    blr x19
+    subs x21, x21, #1
+    b.ne 11b
+    b 3f
+10:
     cmp w0, #'f'               // "fault": touch unmapped memory on purpose
     b.ne 3f
     ldrb w0, [x20, #5]          // "fault" variants for memory protection:
@@ -174,9 +184,31 @@ program_print:
     mov x0, #0x18
     ldr x0, [x0]
 5:
-    cmp w0, #'x'                // faultx: execute kernel data (the tail)
+    cmp w0, #'x'                // faultx: execute kernel memory (a block
+    b.eq 7f                     // given back with 49h is kernel-only)
+    cmp w0, #'r'                // faultr: read that block directly
+    b.eq 7f
+    cmp w0, #'p'                // faultp: pass that block to DOS (09h)
     b.ne 6f
-    blr x20
+7:
+    mov w21, w0
+    mov x0, #4096
+    mov w8, #0x48
+    blr x19
+    mov x22, x0
+    mov w8, #0x49
+    blr x19
+    mov x0, x22
+    cmp w21, #'x'
+    b.ne 8f
+    blr x0
+8:
+    cmp w21, #'r'
+    b.ne 9f
+    ldr x0, [x0]
+9:
+    mov w8, #0x09
+    blr x19
 6:
     mov x0, #0xdead0000
     movk x0, #0xbeef, lsl #32

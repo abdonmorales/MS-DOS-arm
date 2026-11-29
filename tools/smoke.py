@@ -207,6 +207,9 @@ def multidisk_session(args, directory, image):
             if expected in cleaned:
                 return cleaned.replace(b'\r', b'')
             if b'CPU exception' in cleaned or b'Synchronous Exception' in cleaned:
+                time.sleep(0.3)
+                for key, _ in selector.select(timeout=0.2):
+                    output.extend(os.read(key.fileobj.fileno(), 8192))
                 raise RuntimeError('Fault in the multi-disk session: ' +
                                    output[-400:].decode(errors='replace'))
         raise RuntimeError('Timed out waiting for ' + repr(expected) + ' (multi-disk session)')
@@ -472,14 +475,23 @@ def main():
                 command('native fault', b'Program terminated by CPU exception.')
                 command('el', b'code:1')
                 # Memory protection: each fault is described, ends only the
-                # program (type 2) and COMMAND keeps running.
+                # program (type 2) and COMMAND keeps running. NATIVE.EXE is a
+                # protected (EL0) program: kernel memory, including a block
+                # it gave back with 49h, is out of its reach, directly or
+                # through a DOS call.
                 for tail, message in ((b'faultw', b'write to read-only or protected memory'),
                                       (b'faultn', b'null pointer reference'),
-                                      (b'faultx', b'execution of non-executable memory')):
+                                      (b'faultx', b'execution of non-executable memory'),
+                                      (b'faultr', b'read of protected memory'),
+                                      (b'faultp', b'invalid pointer passed to DOS function 09h')):
                     out = command('native ' + tail.decode(), b'Program terminated by CPU exception.')
                     if b'Protection fault: ' + message not in out:
                         raise RuntimeError('Wrong fault report for native ' + tail.decode())
                     command('el', b'code:1')
+            # 10,000 DOS calls from EL0: el0_sync halts the machine if an
+            # SVC finds the kernel stack anywhere but where the program
+            # was entered.
+            command('native svc', b'Native AArch64 program OK')
             command('dostest', b'DOSTEST PASS')
             process.stdin.write(b'dostest ctrlc\r')
             process.stdin.flush()
