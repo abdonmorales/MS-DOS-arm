@@ -82,6 +82,10 @@ dos_call_el0:
 1:
     stp x29, x30, [sp, #-16]!
     mov x29, sp
+    adrp x9, irq_kernel_depth   // balances the count after the table call
+    ldr x10, [x9, :lo12:irq_kernel_depth]
+    add x10, x10, #1
+    str x10, [x9, :lo12:irq_kernel_depth]
     b dos_call_table
 dos_call_extension:
     cmp w8, #ARMDOS_NET_FUNCTION

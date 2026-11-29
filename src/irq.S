@@ -13,7 +13,7 @@
 // The handler grows the vector's block into a 288-byte frame holding x0-x30,
 // ELR and SPSR:
 //   0..239 x0-x29, 240 x30, 248 ELR and 256 SPSR to return with,
-//   264 ELR and 272 SPSR as interrupted, 280 vector index.
+//   264 ELR and 272 SPSR as interrupted, 280 SP_EL0.
 //
 // Ctrl-C: the receive handler queues 03h like any key (so the existing
 // in-API checks see it) and, while a program runs, marks a break pending.
@@ -62,7 +62,8 @@ irq_entry:
     stp x26, x27, [sp, #208]
     stp x28, x29, [sp, #224]
     str x30, [sp, #240]
-    str x0, [sp, #280]
+    mrs x2, sp_el0              // a protected program's stack pointer
+    str x2, [sp, #280]
     mrs x2, elr_el1
     mrs x3, spsr_el1
     stp x2, x3, [sp, #248]
@@ -74,6 +75,8 @@ irq_entry:
     ldp x2, x3, [sp, #248]
     msr elr_el1, x2
     msr spsr_el1, x3
+    ldr x2, [sp, #280]
+    msr sp_el0, x2
     ldp x0, x1, [sp, #0]
     ldp x2, x3, [sp, #16]
     ldp x4, x5, [sp, #32]
@@ -161,12 +164,19 @@ irq_dispatch:
     leave
 
 // x0 = frame. Returns x0 = 1 when the interrupted code is a program's own
-// code: a program runs, no DOS call is in progress, and the PC lies outside
-// the kernel image.
+// code: a program runs and no DOS call is in progress, and either the CPU
+// was at EL0 (a protected program, src/el0.S) or, for a program with kernel
+// access, at EL1 with the PC outside the kernel image. EL1 while a
+// protected program runs is always the kernel.
 irq_program_context:
     ldv x1, process_frames
     cbz x1, 9f
     ldv x1, irq_kernel_depth
+    cbnz x1, 9f
+    ldr x2, [x0, #272]
+    tst x2, #0xf                // SPSR.M: EL0t
+    b.eq 1f
+    ldv x1, cur_el0
     cbnz x1, 9f
     ldr x2, [x0, #264]
     address x3, __text_start    // the first byte of the kernel's text
@@ -183,7 +193,8 @@ irq_program_context:
     ret
 
 // Ctrl-C delivered to a program: sp = the interrupt frame, every register
-// as interrupted. Runs with IRQs enabled.
+// as interrupted. Runs at EL1 with IRQs enabled; ctrl_c_raise runs a
+// protected program's 23h handler at EL0 (el0_upcall), never here.
 irq_break_trampoline:
     sub sp, sp, #528
     stp q0, q1, [sp, #0]
@@ -248,6 +259,9 @@ irq_resume_frame:
     ldp x2, x3, [sp, #248]
     msr elr_el1, x2
     msr spsr_el1, x3
+    ldr x2, [sp, #280]          // the 23h upcall moved a protected
+    msr sp_el0, x2              // program's SP_EL0
+
     ldp x0, x1, [sp, #0]
     ldp x2, x3, [sp, #16]
     ldp x4, x5, [sp, #32]

@@ -80,6 +80,10 @@ el0_return:
     b proc_restore
 
 el0_dos_call:
+    adrp x9, irq_kernel_depth   // a DOS call is in progress (src/irq.S)
+    ldr x10, [x9, :lo12:irq_kernel_depth]
+    add x10, x10, #1
+    str x10, [x9, :lo12:irq_kernel_depth]
     ldr w9, [sp, #64]           // function number
     and w9, w9, #0xff
     // Kernel structures a protected program may not see.
@@ -206,6 +210,10 @@ el0_refuse:
     mov x1, #1
     stp x0, x1, [sp]
 el0_resume:
+    adrp x9, irq_kernel_depth
+    ldr x10, [x9, :lo12:irq_kernel_depth]
+    sub x10, x10, #1
+    str x10, [x9, :lo12:irq_kernel_depth]
     ldp x9, x10, [sp, #256]
     msr elr_el1, x9
     msr spsr_el1, x10
