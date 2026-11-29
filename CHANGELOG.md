@@ -6,6 +6,17 @@ All notable changes to ARM DOS are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- MODE (serial ports, printer rerouting `LPTn=COMm`, console geometry,
+  code pages, `/STATUS`; the PL011 baud rate and line control are
+  programmed in native mode) and PRINT with a background spooler in the
+  kernel (`src/print.S`), through the new kernel extensions E3h and E4h.
+- Interrupts in native mode (`src/irq.S`): GICv2/v3 from the ACPI MADT, a
+  100 Hz generic-timer tick with hooks for `DEVICE=` drivers, and an
+  interrupt-driven PL011 console, so Ctrl-C breaks a program in a tight
+  loop, ARM BASIC and protected EL0 programs included.
+
 ## [0.1.0] - 2026-11-28
 
 The first ARM DOS release: MS-DOS 4.0 re-implemented in AArch64 assembly.

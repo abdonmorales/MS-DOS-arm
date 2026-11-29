@@ -96,13 +96,12 @@ user_check_args:
     ldr w20, [x19, #64]         // w8, as dos_call reads it
     cmp w20, #DOS_MAX_FUNCTION
     b.ls 1f
-    cmp w20, #ARMDOS_DISK_FUNCTION
-    mov w9, #(DOS_MAX_FUNCTION + 1)
-    csel w20, w9, w20, eq
-    b.eq 1f
-    cmp w20, #ARMDOS_NET_FUNCTION
-    b.ne uc_ok                  // E2h and invalid functions take no pointers
-    mov w20, #(DOS_MAX_FUNCTION + 2)
+    // E0h-E4h follow 6Ch in the table (E2h has an empty row); invalid
+    // functions take no pointers.
+    sub w20, w20, #ARMDOS_DISK_FUNCTION
+    cmp w20, #(ARMDOS_LAST_FUNCTION - ARMDOS_DISK_FUNCTION)
+    b.hi uc_ok
+    add w20, w20, #(DOS_MAX_FUNCTION + 1)
 1:
     address x21, uc_table
     add x21, x21, x20, lsl #3
@@ -241,6 +240,10 @@ uc_special:
     b.eq uc_e0
     cmp x25, #10
     b.eq uc_e1
+    cmp x25, #11
+    b.eq uc_e3
+    cmp x25, #12
+    b.eq uc_e4
     b uc_sp_bad
 uc_09:                          // print until '$' or NUL
     mov x0, x9
@@ -448,6 +451,36 @@ uc_e1:                          // packet driver: x1 buffer (null: error 87)
     mov x2, #1
     bl user_range_ok
     b uc_sp_return
+uc_e3:                          // MODE settings: x2 the record
+    cmp x9, #5
+    b.hi uc_sp_ok               // the kernel rejects the subfunction
+    mov x1, #16                 // COM and LPT records
+    cmp x9, #4
+    b.lo 1f
+    mov x1, #32                 // CON
+1:
+    and x2, x9, #1
+    eor x2, x2, #1              // even: get (written), odd: set (read)
+    mov x0, x11
+    bl user_range_ok
+    b uc_sp_return
+uc_e4:                          // PRINT: x1 a name or path, 5: x2 64 bytes
+    cmp x9, #5
+    b.ne 1f
+    mov x0, x11
+    mov x1, #64
+    mov x2, #1
+    bl user_range_ok
+    b uc_sp_return
+1:
+    sub x2, x9, #1
+    cmp x2, #2                  // 1 install, 2 submit, 3 cancel: x1 ASCIIZ
+    b.hi uc_sp_ok
+    mov x0, x10
+    mov x1, #UC_STRING_MAX
+    mov x2, #0
+    bl user_string_ok
+    b uc_sp_return
 uc_sp_ok:
     mov x0, #0
 uc_sp_return:
@@ -458,7 +491,7 @@ uc_sp_bad:
     b uc_sp_return
 
 .section .rodata
-// Per function 00h-6Ch, then E0h and E1h: two slots of kind, register, a (u16).
+// Per function 00h-6Ch, then E0h-E4h: two slots of kind, register, a (u16).
 uc_table:
     .byte UC_NONE, 0, 0, 0, UC_NONE, 0, 0, 0   // 00h
     .byte UC_NONE, 0, 0, 0, UC_NONE, 0, 0, 0   // 01h
@@ -571,3 +604,6 @@ uc_table:
     .byte UC_STR, 0, 0, 0, UC_NONE, 0, 0, 0   // 6Ch
     .byte UC_SPECIAL, 0, 9, 0, UC_NONE, 0, 0, 0   // E0h
     .byte UC_SPECIAL, 0, 10, 0, UC_NONE, 0, 0, 0  // E1h
+    .byte UC_NONE, 0, 0, 0, UC_NONE, 0, 0, 0   // E2h (dispatched before the table)
+    .byte UC_SPECIAL, 0, 11, 0, UC_NONE, 0, 0, 0  // E3h
+    .byte UC_SPECIAL, 0, 12, 0, UC_NONE, 0, 0, 0  // E4h

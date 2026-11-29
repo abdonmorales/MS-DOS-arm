@@ -211,6 +211,7 @@ con_read_key:
     cbnz x0, 2f
     bl tick_idle                // tick hooks: the INT 28h idle point
     yield
+    bl print_spool_idle         // waiting for a key: PRINT may print
     b 1b
 2:
     unframe

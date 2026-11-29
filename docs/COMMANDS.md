@@ -679,6 +679,43 @@ addresses, sizes and owners.
 **Differences:** memory is the kernel's flat 64-bit arena (32 MiB under
 QEMU), so there is no conventional, extended or expanded memory to report.
 
+### MODE
+
+```
+MODE [device] [/STATUS]
+MODE COMn[:] baud[,parity[,data[,stop[,retry]]]]
+MODE COMn[:] BAUD=b [PARITY=p] [DATA=d] [STOP=s] [RETRY=r]
+MODE LPTn[:]=COMm[:]
+MODE LPTn[:] [cols][,[lines][,retry]]   or   COLS=c LINES=l RETRY=r
+MODE CON[:] [COLS=c] [LINES=n] [RATE=r DELAY=d]
+MODE CON[:] CP PREPARE=((cp[,cp...]) [file]) | CP SELECT=cp | CP REFRESH | CP /STATUS
+```
+
+Serial port, printer and console settings, with the DOS 4.0 messages
+(`COM1: 9600,e,7,1,-`, `LPT1: rerouted to COM1:`). `MODE` alone (or
+`MODE /STATUS`) shows every device, `MODE device` or `MODE device /STATUS`
+one. Baud rates are 110 to 19200 (the first two digits suffice: `96` is
+9600) plus 38400, 57600 and 115200; parity N, O, E, M or S; 5 to 8 data
+bits; 1, 1.5 or 2 stop bits; retry P (as B), E, B, R or N. As in DOS, left
+out fields become even parity, 7 data bits and 1 stop bit (2 at 110 baud).
+`LPTn=COMm` sends that printer's output to COMm; `MODE LPTn` alone, or a
+column/lines setting, ends the rerouting. CON takes `COLS=40|80`,
+`LINES=25|43|50` and `RATE=1-32` with `DELAY=1-4`. Code pages: PREPARE
+names the pages to offer (437, 850, 860, 862-865, from `COUNTRY.SYS`; the
+font file is ignored), SELECT makes one active through function 66h (as
+`CHCP`), 437 is the hardware page.
+
+**Differences:** the settings are kept by the kernel (no resident part).
+COM1 is the console UART: in native mode on a PL011 its baud rate, data
+bits, parity and stop bits are programmed (change them only if your
+terminal follows); in firmware mode or on the Pi's mini UART they are only
+recorded. COM2-COM4 have no hardware: their settings are recorded, and PRN
+output rerouted to them is not taken (PRINT then reports the device as
+off-line). LPT columns and lines per inch, the console geometry and RATE/
+DELAY are recorded and shown, but no printer control codes are sent and the
+serial terminal is not resized. The video modes (`MONO`, `CO80`, ...) give
+`Function not supported on this computer`.
+
 ### MORE
 
 ```
@@ -688,6 +725,28 @@ command | MORE
 
 Shows standard input a screen (24 lines) at a time, with `-- More --`
 between screens.
+
+### PRINT
+
+```
+PRINT [/D:device] [/Q:n] [/B:size] [/S:n] [/U:n] [/M:n] [/T] [file...] [/C] [/P]
+```
+
+Prints files in the background while you keep working. The first PRINT
+sets up the spooler: `/D` names the list device (it asks, `Name of list
+device [PRN]:`, when left out), `/Q` the queue size (4-32, default 10),
+`/B` the read buffer (512-16384 bytes, default 512). Files are queued with
+`/P` (the default; wildcards allowed), removed with `/C`, and `/T` cancels
+them all. Afterwards PRINT lists the queue (`A:\FILE.TXT is currently being
+printed`, `... is in queue`) or says `PRINT queue is empty`. Tabs are
+expanded to 8 columns, ^Z ends a file and a form feed follows each one.
+Cancelling prints `File ... canceled by operator` or `All files canceled
+by operator` on the printer.
+
+**Differences:** the spooler is in the kernel; PRINT itself does not stay
+resident. `/S`, `/U` and `/M` (time slices) are checked and accepted but
+the spooler instead sends a small chunk at each idle point and timer tick.
+PRN shares the console's serial line here, so printed text appears there.
 
 ### RECOVER
 
@@ -789,7 +848,7 @@ and `DOSTEST.EXE` (an exhaustive test of the DOS function set used by
 
 These MS-DOS 4.0 commands drove PC hardware or x86 code and have no ARM DOS
 version: DEBUG, EXE2BIN, FDISK and SELECT (use INSTALL), GRAFTABL,
-GRAPHICS, DISPLAY.SYS, KEYB, MODE, PRINT, SHARE, FASTOPEN, NLSFUNC,
+GRAPHICS, DISPLAY.SYS, KEYB, MODE's video and keyboard parts, SHARE, FASTOPEN, NLSFUNC,
 IFSFUNC, XMA2EMS, XMAEM and SMARTDRV. SHARE's file sharing and locking and
 NLSFUNC's code page loading are built into the kernel. See
 [PORT_STATUS.md](../PORT_STATUS.md).

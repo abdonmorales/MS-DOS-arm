@@ -870,6 +870,81 @@ def main():
             command('chcp', b'Active code page: 850')
             command('chcp 865', b'Invalid code page')
             command('chcp 437')
+            # ---- MODE and PRINT (kernel extensions E3h/E4h) ----
+            # PRN shares the console UART (PRINTER.SYS /AUX, or LPT1=COM1),
+            # so printed bytes show up in this console output.
+            text = command('mode', b'Status for device CON:\n----------------------\nCOLUMNS=80')
+            for expected in (b'Status for device LPT3:', b'LPT1: not rerouted',
+                             b'Status for device COM1:\n-----------------------\nBAUD=115200\n'
+                             b'PARITY=N\nDATA=8\nSTOP=1\nRETRY=NONE',
+                             b'Status for device COM4:', b'Active code page for device CON is 437'):
+                if expected not in text:
+                    raise RuntimeError('MODE status lacks ' + repr(expected))
+            command('mode com1 96', b'COM1: 9600,e,7,1,-')
+            command('mode com1:19200,n,8,1,p', b'COM1: 19200,n,8,1,b')
+            command('mode com1 /status', b'BAUD=19200\nPARITY=N\nDATA=8\nSTOP=1\nRETRY=B')
+            command('mode com1 1234', b'Invalid baud rate specified')
+            command('mode com1 96,x', b'Invalid parameter - X')
+            command('mode com1 parity=n', b'Baud rate required')
+            command('mode com5 96', b'Illegal device name - COM5')
+            command('mode com1: baud=115200 parity=n data=8 stop=1 retry=none',
+                    b'COM1: 115200,n,8,1,-')
+            command('mode com1', b'BAUD=115200\nPARITY=N\nDATA=8\nSTOP=1')
+            command('mode lpt1=com7', b'Must specify COM1, COM2, COM3 or COM4')
+            command('mode lpt2:132,8', b'LPT2: not rerouted\nLPT2: set for 132\n'
+                    b'Printer lines per inch set\nNo retry on parallel printer time-out')
+            command('mode lpt2 /sta', b'COLUMNS=132\nLINES=8')
+            command('mode co80', b'Function not supported on this computer - CO80')
+            command('mode con rate=20', b'RATE and DELAY must be specified together')
+            command('mode con cols=80 lines=43 rate=20 delay=2')
+            command('mode con /status', b'COLUMNS=80\nLINES=43\nRATE=20\nDELAY=2')
+            command('mode con lines=25')
+            command('mode con cp prepare=((850) ega.cpi)',
+                    b'MODE Prepare code page function completed')
+            command('mode con cp select=860', b'Code page not prepared')
+            command('mode con cp select=850', b'MODE Select code page function completed')
+            command('mode con cp /status', b'Active code page for device CON is 850\n'
+                    b'Hardware code pages:\n  code page 437\nPrepared code pages:\n'
+                    b'  code page 850\nMODE Status code page function completed')
+            command('chcp', b'Active code page: 850')
+            command('mode con cp select=437', b'MODE Select code page function completed')
+            command('mode lpt1=com1', b'LPT1: rerouted to COM1:')
+            command('mode lpt1 /status', b'LPT1: rerouted to COM1:')
+            command('echo via-com1>PRN', b'\nvia-com1\n')
+            # PRINT installs the spooler and prints in the background.
+            # fixtures/PRT.TXT holds a tab: PRINT expands it to 8 columns.
+            mark = len(output)
+            command('print /d:prn /q:5 /b:1024 PRT.TXT', b'Resident part of PRINT installed')
+            # The form feed after the file shows as '?' on the UEFI console.
+            if b'spool-tab:      end\r\n' not in output[mark:]:
+                until(b'spool-tab:      end\r\n')
+            if b'spool-line-one\r\n' not in output[mark:]:
+                raise RuntimeError('PRINT did not print the file')
+            checks += 1
+            command('print', b'PRINT queue is empty')
+            # LPT1=COM2 has no port: printing holds, the queue can be seen,
+            # cancelled file by file and emptied.
+            command('mode lpt1=com2', b'LPT1: rerouted to COM2:')
+            text = command('print PRT.TXT fc*.txt',
+                           b'\n\n  A:\\PRT.TXT is currently being printed\n'
+                           b'  A:\\FC1.TXT is in queue\n  A:\\FC2.TXT is in queue\n')
+            if b'may be off-line. Please check it.' not in text:
+                raise RuntimeError('PRINT did not report the list device error')
+            text = command('print /c fc1.txt', b'  A:\\FC2.TXT is in queue')
+            if b'FC1.TXT' in text.split(b'/c fc1.txt', 1)[1]:
+                raise RuntimeError('PRINT /C left the file queued')
+            command('print /c NOPE.TXT', b'File not in PRINT queue')
+            command('print /q:6', b'Invalid switch - /q:6')
+            command('print /x', b'Invalid switch - /x')
+            command('print /t', b'PRINT queue is empty')
+            mark = len(output)
+            command('mode lpt1', b'LPT1: not rerouted\nLPT1: set for 80')
+            if b'All files canceled by operator' not in output[mark:]:
+                until(b'All files canceled by operator')
+            checks += 1
+            command('print nosuch.txt', b'File not found - NOSUCH.TXT')
+            command('print', b'PRINT queue is empty')
+            # ---- end of MODE and PRINT ----
             # ---- Interrupt-driven Ctrl-C (src/irq.S) -------------------------
             # Native mode: the PL011 receive interrupt sees 03h while a
             # program spins without DOS calls; with BREAK ON it ends the

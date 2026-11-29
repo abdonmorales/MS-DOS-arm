@@ -12,7 +12,8 @@ import subprocess
 
 # Test fixtures of the disk image that a release does not carry.
 TEST_ONLY = {'TESTDRV.SYS', 'TICKDRV.SYS', 'BRKTEST.EXE', 'DOSTEST.EXE', 'FC1.TXT', 'FC2.TXT',
-             'LINES.TXT', 'SORTIN.TXT', 'CHILD.BAT', 'SCRIPT.BAT', 'FEATURES.BAT'}
+             'LINES.TXT', 'SORTIN.TXT', 'CHILD.BAT', 'SCRIPT.BAT', 'FEATURES.BAT',
+             'PRT.TXT'}
 CONFIG_SYS = (b'REM CONFIG.SYS for ARM DOS\r\n'
               b'FILES=40\r\n'
               b'BUFFERS=20\r\n'
