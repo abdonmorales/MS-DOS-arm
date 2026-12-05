@@ -2,8 +2,8 @@
 // Platform layer. UEFI is only the boot loader: once the runtime has found a
 // console UART (ACPI SPCR) and the boot disk on virtio-blk (ACPI MCFG + PCI
 // ECAM), it reserves its memory, calls ExitBootServices and from then on owns
-// the machine: its own exception vectors, polled PL011 console, virtio-blk
-// driver, memory arena and program loader. On boards without those drivers it
+// the machine: its own exception vectors, PL011 console (interrupt driven,
+// src/irq.S), virtio-blk driver, memory arena and program loader. On boards without those drivers it
 // stays in firmware mode and uses UEFI services instead.
 
 .equ PLAT_ARENA_BYTES, 0x2000000        // 32 MiB DOS memory arena
@@ -198,6 +198,16 @@ plat_poll_key:
     adrp x1, platform_native
     ldr x1, [x1, :lo12:platform_native]
     cbz x1, 2f
+    adrp x1, irq_active         // interrupt mode: the receive ring
+    ldr x1, [x1, :lo12:irq_active]
+    cbz x1, 8f
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    bl irq_poll_key
+    ldp x29, x30, [sp], #16
+    cbz w0, 1f                  // ring empty: still poll the USB keyboard
+    ret
+8:
     ldv x1, plat_uart
     adrp x2, plat_uart_type
     ldr x2, [x2, :lo12:plat_uart_type]
@@ -230,8 +240,7 @@ plat_poll_key:
     cbz w0, 1f
     ret
 1:
-    mov x0, #0
-    ret
+    b usb_poll_key              // no UART byte: the USB keyboard (src/usb.S)
 2:
     frame
     sub sp, sp, #16
@@ -258,6 +267,7 @@ plat_read_key:
 1:
     bl plat_poll_key
     cbnz x0, 2f
+    bl tick_idle
     yield
     b 1b
 2:
@@ -293,6 +303,7 @@ plat_clear_screen:
 
 // Power off (native) or return status to firmware (caller's job otherwise).
 plat_shutdown:
+    msr daifset, #2             // no interrupts into the firmware's reset
     address x0, system_table
     ldr x0, [x0]
     ldr x0, [x0, #88]           // RuntimeServices stay callable after exit
@@ -549,6 +560,7 @@ plat_rom_native:
     bl dbg_mark
     bl fbcon_capture            // the GOP framebuffer, if any (src/fbcon.S)
     bl mmu_reserve              // the kernel's own page tables, if possible
+    bl usb_reserve              // USB DMA pages, while boot services run
     // ExitBootServices needs the current memory map key; retry once if the
     // map changed between the two calls.
     mov x19, #2
@@ -611,6 +623,7 @@ plat_rom_native:
     bl clock_init
 6:
     bl vnet_init                // failure only means no network
+    bl irq_init                 // timer tick and console interrupts
     mov x0, #0
     leave
 5:
@@ -800,6 +813,7 @@ plat_find_acpi:
     add x0, x23, x25
     bl plat_ld64
     mov x26, x0
+    bl irq_acpi_table           // MADT and SPCR interrupts (src/irq.S)
     ldr w2, [x26]
     mov w3, #0x5053             // "SPCR"
     movk w3, #0x5243, lsl #16
@@ -1355,6 +1369,10 @@ plat_vectors:
 .endr
 
 plat_exception:
+    cmp x0, #5                  // IRQ (current EL, SP_ELx): src/irq.S
+    b.eq irq_entry
+    cmp x0, #9                  // IRQ from a lower EL
+    b.eq irq_entry
     cmp x0, #8                  // synchronous from EL0: SVC or fault
     b.eq el0_sync
 plat_exception_fault:

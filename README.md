@@ -173,7 +173,7 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `src/` | The kernel: boot, platform drivers (PL011, virtio-blk, virtio-net, SDHCI), FAT12/16/32, DOS functions, COMMAND, `CONFIG.SYS` |
 | `programs/` | The utilities and ARM BASIC, one `NAME.S` per `NAME.EXE` |
 | `sdk/` | The C SDK for writing native programs: `armdos.h`, a C runtime and a small libc ([sdk/README.md](sdk/README.md)) |
-| `drivers/` | Installable drivers (`ANSI.SYS`, `RAMDRIVE.SYS`, `VDISK.SYS`, `PRINTER.SYS`, `TESTDRV.SYS`) |
+| `drivers/` | Installable drivers (`ANSI.SYS`, `RAMDRIVE.SYS`, `VDISK.SYS`, `PRINTER.SYS`, `TESTDRV.SYS`, `TICKDRV.SYS`) |
 | `data/country/` | The MS-DOS 4.0 country tables (`MKCNTRY.ASM` data segment) that `COUNTRY.SYS` is built from |
 | `fixtures/` | Files copied onto the test disk image (batch files, `CONFIG.SYS`, `PRIMES.BAS`, ...) |
 | `tools/` | Image, ISO and PE32+ packagers, the QEMU launcher and the test drivers |
@@ -194,6 +194,7 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `make pi-test` | The Pi SD-card (SDHCI) and UART drivers, bare metal on QEMU `raspi3b`, plus the driver's ADMA2/SDMA paths on QEMU `xlnx-zcu102` |
 | `make pi4-test` | The same driver on the Pi 4's EMMC2 on QEMU `raspi4b`; needs QEMU 9.0 or later (`QEMU_PI4=/path/to/qemu-system-aarch64`, default `.qemu/build/`), otherwise prints SKIP |
 | `make net-test` | virtio-net, the E1h packet driver and `TFTP.EXE` on QEMU user networking: GET from slirp's TFTP server (100 KiB, checked by hash), PUT, netascii and lost/duplicate packets against a small server in the test |
+| `make usb-test` | The USB host stack: QEMU `virt` with `qemu-xhci`, a USB keyboard typed into through the QEMU monitor's `sendkey` and a USB disk read and written as a drive letter (checked with `fsck.fat` and mtools), again behind a `usb-hub`; then the Pi 3 DWC2 driver bare metal on `raspi3b` |
 | `make fb-test` | The framebuffer console: QEMU `virt` with `ramfb` and the Pi mailbox framebuffer on `raspi3b`, screens read back with `screendump` and decoded against the font |
 | `make iso-test` | Live boot as CD and USB stick, `INSTALL` to blank disks, a boot of the installed disk, and a reproducible ISO |
 | `make validate` | Both disk images: FAT checks, payload comparison and a QEMU boot; writes `build/validation.json` |
@@ -307,8 +308,9 @@ native mode and returns to UEFI in firmware mode.
 
 **Utilities** (each a native `NAME.EXE`): `APPEND`, `ASSIGN`, `ATTRIB`,
 `BACKUP`, `CHKDSK`, `COMP`, `DISKCOMP`, `DISKCOPY`, `EDLIN`, `FC`, `FIND`,
-`FORMAT`, `JOIN`, `LABEL`, `MEM`, `MORE`, `RECOVER`, `REPLACE`, `RESTORE`,
-`SORT`, `SUBST`, `SYS`, `TREE` and `XCOPY`, plus `INSTALL` and `BASIC`.
+`FORMAT`, `JOIN`, `LABEL`, `MEM`, `MODE`, `MORE`, `PRINT`, `RECOVER`,
+`REPLACE`, `RESTORE`, `SORT`, `SUBST`, `SYS`, `TREE` and `XCOPY`, plus
+`INSTALL` and `BASIC`.
 
 **Drivers and `CONFIG.SYS`:** `BREAK`, `BUFFERS`, `COUNTRY`, `DEVICE`,
 `FCBS`, `FILES`, `INSTALL`, `LASTDRIVE`, `REM`, `SHELL` and `STACKS`.
@@ -412,7 +414,8 @@ not yet on a physical board.**
 UEFI is only the boot loader. At startup the kernel finds its console UART
 (ACPI SPCR) and its boot disk (ACPI MCFG, PCI ECAM, virtio-blk), reserves its
 memory, calls `ExitBootServices` and owns the machine from then on: its own
-exception vectors, polled PL011 console, virtio-blk driver, FAT12/16/32
+exception vectors, interrupt-driven PL011 console and 100 Hz timer tick
+(GICv2 or GICv3, `src/irq.S`), virtio-blk driver, FAT12/16/32
 filesystem (`src/fat.S`), memory arena and PE32+ program loader
 (`src/platform.S`, `src/process.S`). On boards it has no drivers for, it
 stays in firmware mode and uses UEFI for the console, memory and sectors; the
@@ -453,6 +456,19 @@ environment variables `IP`, `NETMASK` and `GATEWAY` (defaults suit QEMU's
 `TFTP -i 10.0.2.2 GET FILE` fetches `DIR/FILE`; QEMU's built-in server is
 read-only and binary only. Firmware mode has no network.
 
+USB (native mode only, polled): `src/xhci.S` drives a PCI xHCI controller
+(class 0C0330h, found through the same ECAM), `src/dwc2.S` the Raspberry Pi
+3's DesignWare OTG core, and `src/usb.S` holds enumeration, a hub driver, a
+HID boot-protocol keyboard and USB mass storage (Bulk-Only Transport, SCSI,
+512-byte sectors). The keyboard is read after the serial UART; keys arrive as
+a terminal would send them (cursor and function keys as VT220 escape
+sequences, Ctrl-C as 03h). A USB disk joins the disk table after `CONFIG.SYS`
+(removable), so its FAT volumes take the next free letters after the fixed
+disks and the `CONFIG.SYS` drives. Devices are found once at
+boot (no hot-plug). With QEMU, add for example `-device qemu-xhci -device
+usb-kbd -drive file=usb.img,if=none,id=u,format=raw -device
+usb-storage,drive=u`.
+
 ## Raspberry Pi 3
 
 `make pi-image` builds a 128 MiB SD-card image for the Pi 3B/3B+ (not
@@ -462,9 +478,11 @@ Imager's custom-image option to a card of at least 128 MiB. By default the
 Pi stays in firmware mode. To try the native drivers (PL011 or mini UART
 console, SD card on the Arasan SDHCI), create an empty `NATIVE.ON` in the
 card's root; the banner then reads `Raspberry Pi UART console, SD card`.
-In that mode the console is the serial UART on GPIO 14/15 only: HDMI and
-USB keyboards stop working once the firmware is left, so attach a serial
-adapter. If the card cannot be restarted after leaving the firmware, the
+In that mode the console is the serial UART on GPIO 14/15, the screen
+through the VideoCore mailbox framebuffer, and USB keyboards and disks
+through the kernel's own DWC2 driver (behind the board's LAN9514 hub, using
+split transactions; this is verified only on QEMU's `raspi3b`, which has no
+high-speed hub), so keep a serial adapter at hand. If the card cannot be restarted after leaving the firmware, the
 kernel prints `Boot disk did not restart after leaving firmware` and halts;
 delete `NATIVE.ON` to go back to firmware mode. **This has not been tested
 on a physical board.**

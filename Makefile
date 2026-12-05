@@ -10,7 +10,7 @@ SOURCES := $(wildcard src/*.S)
 FIXTURES := $(wildcard fixtures/*)
 
 .SECONDARY:
-.PHONY: all payloads image pi-image unit smoke smoke-firmware smoke-el2 check validate snapshot fat-test pi-test fb-test net-test iso iso-test rom-generic rom-pi rom-test sdk sdk-test pi4-test clean
+.PHONY: all payloads image pi-image unit smoke smoke-firmware smoke-el2 check validate snapshot fat-test pi-test usb-test fb-test net-test iso iso-test rom-generic rom-pi rom-test sdk sdk-test pi4-test clean
 all: $(BUILD)/BOOTAA64.EFI payloads
 image: $(BUILD)/msdos-arm64.img
 iso: $(BUILD)/armdos.iso
@@ -80,6 +80,18 @@ PAYLOADS := $(foreach p,$(PROGRAM_NAMES),$(BUILD)/$(call upper,$(p)).EXE) \
 	$(foreach p,$(DRIVER_NAMES),$(BUILD)/$(call upper,$(p)).SYS) $(BUILD)/COUNTRY.SYS
 # After PAYLOADS is set: a rule's prerequisites expand when it is read.
 payloads: $(PAYLOADS)
+
+# The USB host stack on QEMU virt: xHCI, a keyboard driven through the QEMU
+# monitor, a USB disk read and written (checked with mtools), and a hub.
+# Then the Pi 3 DWC2 driver bare metal on QEMU raspi3b (behind QEMU's hub).
+usb-test: image $(BUILD)/usbtest.bin
+	$(PYTHON) tools/usb_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --log $(BUILD)/usb.log
+	$(PYTHON) tools/pi_usb_test.py $(BUILD)/usbtest.bin
+
+$(BUILD)/usbtest.bin: tests/pi/usbtest.S tests/pi/link.ld src/usb.S src/dwc2.S | $(BUILD)
+	$(AS) -march=armv8-a -o $(BUILD)/usbtest.o $<
+	$(LD) -T tests/pi/link.ld --no-warn-rwx-segments -o $(BUILD)/usbtest.elf $(BUILD)/usbtest.o
+	$(OBJCOPY) -O binary $(BUILD)/usbtest.elf $@
 
 # The Pi SD card (src/sdhci.S) and UART drivers, bare metal: QEMU raspi3b
 # (PIO, multi-block, read-ahead) and xlnx-zcu102 (the same driver on an

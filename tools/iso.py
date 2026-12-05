@@ -14,8 +14,9 @@ read-only volume and the CONFIG.SYS RAM disk B: is writable. INSTALL
 copies ARM DOS to a writable disk.
 
 The ISO is the release file set: the disk image's smoke-test fixtures
-(TESTDRV.SYS, DOSTEST.EXE, the sample text and batch files, and the
-CONFIG.SYS with its deliberate error) are replaced or left out.
+(TESTDRV.SYS, TICKDRV.SYS, BRKTEST.EXE, DOSTEST.EXE, the sample text and
+batch files, and the CONFIG.SYS with its deliberate error) are replaced or
+left out.
 """
 import argparse
 import os

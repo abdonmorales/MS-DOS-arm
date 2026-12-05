@@ -5,7 +5,8 @@
 // device handles here instead of to the filesystem.
 //
 // AUX shares the console UART. PRN has no printer behind it on QEMU virt and
-// discards output until PRINTER.SYS takes it over.
+// discards output until PRINTER.SYS takes it over or MODE LPT1=COM1
+// redirects it (prn_write, src/mode.S).
 .equ DEV_CON, 0
 .equ DEV_AUX, 1
 .equ DEV_PRN, 2
@@ -333,6 +334,9 @@ dev_write:
     stp x21, x22, [sp, #-16]!
     mov x19, x1
     mov x20, x2
+    ldr x21, [x0, #DEV_ID]
+    cmp x21, #DEV_PRN           // MODE LPT1=COMn applies before a driver
+    b.eq dev_write_printer
     ldr x9, [x0, #DEV_DRV_WRITE]
     cbz x9, 1f
     mov x0, x19
@@ -340,11 +344,9 @@ dev_write:
     blr x9
     b dev_write_return
 1:
-    ldr x21, [x0, #DEV_ID]
     cmp x21, #DEV_AUX
     b.ls dev_write_console
-    cmp x21, #DEV_PRN
-    b.eq dev_write_printer
+
     cmp x21, #DEV_CLOCK
     b.eq dev_write_clock
     mov x0, x20                 // NUL swallows everything
@@ -352,8 +354,7 @@ dev_write:
 dev_write_printer:
     mov x0, x19
     mov x1, x20
-    bl prn_output
-    mov x0, x20
+    bl prn_write
     b dev_write_return
 dev_write_console:
     mov x21, #0
@@ -393,9 +394,9 @@ dev_write_return:
     unframe
 
 // x0 = bytes, x1 = count. Without PRINTER.SYS output is discarded (no
-// parallel port on the supported boards).
+// parallel port on the supported boards); see prn_write (src/mode.S).
 prn_output:
-    ret
+    b prn_write
 
 // 03h: read one byte from AUX (the console UART), no echo.
 dos_aux_input:

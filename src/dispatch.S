@@ -7,6 +7,7 @@
 // the DOS error code in x0. Every failing call is recorded for 59h.
 .equ DOS_MAX_FUNCTION, 0x6c
 .equ ARMDOS_DISK_FUNCTION, 0xe0  // ARM DOS extension: table slot 6Dh
+.equ ARMDOS_LAST_FUNCTION, 0xe4  // E0h-E4h fill slots 6Dh-71h
 .equ ARMDOS_NET_FUNCTION, 0xe1   // ARM DOS extension: table slot 6Eh
 .equ ARMDOS_SCREEN_FUNCTION, 0xe2 // ARM DOS extension: fbcon_dos_info
 .equ SDA_CRITICAL, 0
@@ -25,6 +26,10 @@ dos_call:
 dos_call_dispatch:
     stp x29, x30, [sp, #-16]!
     mov x29, sp
+    adrp x9, irq_kernel_depth   // a DOS call is in progress (src/irq.S)
+    ldr x10, [x9, :lo12:irq_kernel_depth]
+    add x10, x10, #1
+    str x10, [x9, :lo12:irq_kernel_depth]
     adrp x9, dos_break_flag
     ldr x9, [x9, :lo12:dos_break_flag]
     cbz x9, 1f
@@ -43,10 +48,34 @@ dos_call_dispatch:
     ldp x0, x1, [sp], #64
 1:
 dos_call_table:
+    // Every DOS call is an idle point for the PRINT spooler (src/print.S):
+    // no file system operation is in progress when a call starts.
+    adrp x9, print_state
+    add x9, x9, :lo12:print_state
+    ldr x10, [x9, #PS_COUNT]
+    ldr x11, [x9, #PS_MSG_LEN]
+    orr x10, x10, x11
+    cbz x10, 3f
+    stp x0, x1, [sp, #-80]!
+    stp x2, x3, [sp, #16]
+    stp x4, x5, [sp, #32]
+    stp x6, x7, [sp, #48]
+    str x8, [sp, #64]
+    bl print_spool_idle
+    ldr x8, [sp, #64]
+    ldp x6, x7, [sp, #48]
+    ldp x4, x5, [sp, #32]
+    ldp x2, x3, [sp, #16]
+    ldp x0, x1, [sp], #80
+3:
     adr x9, dos_table
     ldrsw x10, [x9, w8, uxtw #2]
     add x10, x9, x10
     blr x10
+    adrp x9, irq_kernel_depth
+    ldr x10, [x9, :lo12:irq_kernel_depth]
+    sub x10, x10, #1
+    str x10, [x9, :lo12:irq_kernel_depth]
     cmp x1, #1
     b.ne 2f
     adrp x9, dos_sda
@@ -63,29 +92,25 @@ dos_call_el0:
     b.ls 1f
     cmp w8, #ARMDOS_SCREEN_FUNCTION
     b.eq fbcon_dos_info         // no pointers, no kernel addresses returned
-    cmp w8, #ARMDOS_NET_FUNCTION
-    mov w9, #(DOS_MAX_FUNCTION + 2)
-    b.eq 2f
-    cmp w8, #ARMDOS_DISK_FUNCTION
-    b.ne dos_call_invalid
-    mov w9, #(DOS_MAX_FUNCTION + 1)
-2:
-    mov w8, w9
+    sub w9, w8, #ARMDOS_DISK_FUNCTION
+    cmp w9, #(ARMDOS_LAST_FUNCTION - ARMDOS_DISK_FUNCTION)
+    b.hi dos_call_invalid
+    add w8, w9, #(DOS_MAX_FUNCTION + 1)
 1:
     stp x29, x30, [sp, #-16]!
     mov x29, sp
+    adrp x9, irq_kernel_depth   // balances the count after the table call
+    ldr x10, [x9, :lo12:irq_kernel_depth]
+    add x10, x10, #1
+    str x10, [x9, :lo12:irq_kernel_depth]
     b dos_call_table
 dos_call_extension:
-    cmp w8, #ARMDOS_NET_FUNCTION
-    b.eq 1f
     cmp w8, #ARMDOS_SCREEN_FUNCTION
     b.eq fbcon_dos_info
-    cmp w8, #ARMDOS_DISK_FUNCTION
-    b.ne dos_call_invalid
-    mov w8, #(DOS_MAX_FUNCTION + 1)
-    b dos_call_dispatch
-1:
-    mov w8, #(DOS_MAX_FUNCTION + 2)
+    sub w9, w8, #ARMDOS_DISK_FUNCTION
+    cmp w9, #(ARMDOS_LAST_FUNCTION - ARMDOS_DISK_FUNCTION)
+    b.hi dos_call_invalid
+    add w8, w9, #(DOS_MAX_FUNCTION + 1)
     b dos_call_dispatch
 dos_call_invalid:
     mov x0, #1
@@ -212,6 +237,15 @@ dos_table:
     dosfn dos_extended_open_append  // 6C
     dosfn disk_services             // E0 (ARM DOS disk services, slot 6Dh)
     dosfn net_services              // E1 (ARM DOS packet driver, slot 6Eh)
+    dosfn dos_reserved_extension    // E2 (fbcon_dos_info, before the table)
+    dosfn mode_services             // E3 (ARM DOS MODE device settings)
+    dosfn print_services            // E4 (ARM DOS PRINT spooler)
+
+// A slot whose number is handled before the table: as an unknown function.
+dos_reserved_extension:
+    mov x0, #1
+    mov x1, #1
+    ret
 
 // Reserved CP/M-compatibility and network-only numbers: AL=0, no effect.
 dos_null_function:
@@ -579,6 +613,9 @@ dos_dbcs:
 // Ctrl-C (CTRLC.ASM). Called when ^C is read or seen while polling.
 ctrl_c_poll:
     frame
+    adrp x0, irq_hook_busy      // not from tick hooks (src/irq.S): ^C
+    ldr x0, [x0, :lo12:irq_hook_busy]   // belongs to the program
+    cbnz x0, 1f
     bl poll_key
     cmp x0, #3
     b.ne 1f

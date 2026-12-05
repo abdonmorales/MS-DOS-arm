@@ -200,9 +200,18 @@ con_poll_key:
 con_read_key:
     frame
 1:
+    address x0, pending_key     // a tick hook's status poll may have
+    ldr x1, [x0]                // retained a key while this loop waited
+    cbz x1, 3f
+    str xzr, [x0]
+    mov x0, x1
+    b 2f
+3:
     bl con_poll_key
     cbnz x0, 2f
+    bl tick_idle                // tick hooks: the INT 28h idle point
     yield
+    bl print_spool_idle         // waiting for a key: PRINT may print
     b 1b
 2:
     unframe
