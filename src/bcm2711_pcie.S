@@ -32,7 +32,6 @@
 .equ PCIE_WIN0_LO, 0x400c           // outbound window 0: PCI address
 .equ PCIE_WIN0_HI, 0x4010
 .equ PCIE_STATUS, 0x4068
-.equ PCIE_CTRL, 0x4064
 .equ PCIE_WIN0_BASE_LIMIT, 0x4070   // CPU base MiB [15:4], limit MiB [31:20]
 .equ PCIE_WIN0_BASE_HI, 0x4080
 .equ PCIE_WIN0_LIMIT_HI, 0x4084
@@ -293,11 +292,9 @@ pcie_bringup:
     pcie_rd w0, PCIE_RC_ENDIAN
     bic w0, w0, #0xc
     pcie_wr w0, PCIE_RC_ENDIAN
-    // Release PERST# and wait for the link: 100 ms for the device, then
+    // Release PERST# (RGR1_SW_INIT bit 0 on the BCM2711; MISC_PCIE_CTRL's
+    // PERSTB bit belongs to later Broadcom parts) and wait for the link: 100 ms for the device, then
     // up to 500 ms of training.
-    pcie_rd w0, PCIE_CTRL
-    orr w0, w0, #4
-    pcie_wr w0, PCIE_CTRL
     pcie_rd w0, PCIE_RGR1_SW_INIT
     bic w0, w0, #1
     pcie_wr w0, PCIE_RGR1_SW_INIT
