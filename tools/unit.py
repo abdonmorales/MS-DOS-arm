@@ -624,9 +624,46 @@ def test_pe_loader(kernel):
     return calls
 
 
+def test_pcie_math(kernel):
+    """BCM2711 PCIe address, window and size-code arithmetic (src/bcm2711_pcie.S)."""
+    calls = 0
+    for bus, dev, fn in itertools.product((0, 1, 255), (0, 1, 31), (0, 1, 7)):
+        want = (bus << 20) | (dev << 15) | (fn << 12)
+        if kernel.call('pcie_cfg_index', bus, dev, fn, results=1)[0] != want:
+            raise AssertionError(f'pcie_cfg_index({bus},{dev},{fn})')
+        calls += 1
+    if kernel.call('pcie_cfg_index', 1, 0, 0, results=1)[0] != 0x100000:
+        raise AssertionError('VL805 config index is not 100000h')
+    for base, size in ((0x600000000, 0x4000000), (0x600000000, 0x100000),
+                       (0x6fff00000, 0x100000), (0xc0000000, 0x40000000)):
+        base_mb, last_mb = base >> 20, (base + size - 1) >> 20
+        want = [((base_mb & 0xfff) << 4) | ((last_mb & 0xfff) << 20),
+                base_mb >> 12, last_mb >> 12]
+        if kernel.call('pcie_win_regs', base, size) != want:
+            raise AssertionError(f'pcie_win_regs({base:#x},{size:#x})')
+        calls += 1
+    for shift in range(0, 48):
+        want = shift - 15 if shift >= 15 else 0
+        if kernel.call('pcie_size_code', 1 << shift, results=1)[0] != want:
+            raise AssertionError(f'pcie_size_code(2^{shift})')
+        calls += 1
+    for bad in (0, 3, 0x40000001, 0xc0000000):
+        if kernel.call('pcie_size_code', bad, results=1)[0] != 0:
+            raise AssertionError(f'pcie_size_code({bad:#x}) accepted')
+        calls += 1
+    for bar, pci, cpu, size, want in ((0xf8000000, 0xf8000000, 0x600000000, 0x4000000, 0x600000000),
+                                      (0xf8001000, 0xf8000000, 0x600000000, 0x4000000, 0x600001000),
+                                      (0xf7ffffff, 0xf8000000, 0x600000000, 0x4000000, 0),
+                                      (0xfc000000, 0xf8000000, 0x600000000, 0x4000000, 0)):
+        if kernel.call('pcie_bar_cpu', bar, pci, cpu, size, results=1)[0] != want:
+            raise AssertionError(f'pcie_bar_cpu({bar:#x})')
+        calls += 1
+    return calls
+
+
 TESTS = [test_wildcard_strings, test_dates, test_pack_efi_time, test_wildcard_bytes,
          test_dispatcher, test_fdt_console, test_pe_loader, test_unix_to_dos,
-         test_efi_unix, test_rtc_pl031]
+         test_efi_unix, test_rtc_pl031, test_pcie_math]
 
 
 def run_test(build, nm, test):

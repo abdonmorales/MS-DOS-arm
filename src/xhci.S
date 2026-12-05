@@ -13,9 +13,8 @@
 // the USB DMA pool, which never cross a 64 KiB boundary.
 //
 // Raspberry Pi 4: its VL805 xHCI sits behind the BCM2711 PCIe root complex,
-// which this kernel does not bring up. The controller is used there only if
-// the firmware left PCIe configured and described it in an MCFG table; that
-// path has not been verified.
+// which src/bcm2711_pcie.S reuses or brings up (native mode); it hands the
+// BAR0 address to xhci_attach_mmio. None of that has been run on hardware.
 
 .equ XHCI_RING_TRBS, 256        // one page; the last TRB links back
 .equ XHCI_EVT_TRBS, 256
@@ -50,6 +49,15 @@
 .equ PORTSC_KEEP, 0x0e000200    // PP and the wake enables survive a write
 
 .section .text
+
+// x0 = MMIO base of a controller the platform already found and enabled
+// (the Pi 4's VL805, src/bcm2711_pcie.S): same as xhci_init, minus the PCI
+// scan and BAR sizing. Returns x0 = 0 when it is running.
+xhci_attach_mmio:
+    enter
+    mov x20, x0
+    mov x23, #0x10000
+    b xhci_have_mmio
 
 // Returns x0 = 0 when a controller is running (with or without devices).
 xhci_init:
@@ -99,6 +107,7 @@ xhci_init:
     ldrh w2, [x19, #4]
     orr w2, w2, #6              // memory space + bus master
     strh w2, [x19, #4]
+xhci_have_mmio:
     mov x0, x20
     add x1, x20, x23
     bl mmu_map_device           // no-op unless the kernel's tables are live

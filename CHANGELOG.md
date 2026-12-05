@@ -8,6 +8,10 @@ All notable changes to ARM DOS are recorded here. The format follows
 
 ### Added
 
+- Raspberry Pi 4 USB (native mode): `src/bcm2711_pcie.S` reuses or brings up
+  the BCM2711 PCIe root complex, asks the VideoCore to load the VL805
+  firmware and starts the xHCI driver on it. Unverified on hardware (QEMU's
+  raspi4b has no PCIe); only the window arithmetic is unit-tested.
 - A polled USB host stack for native mode: xHCI (PCI) and the Raspberry
   Pi 3's DWC2, hubs, a USB keyboard as console input, and USB disks as a
   drive letter (`make usb-test`).

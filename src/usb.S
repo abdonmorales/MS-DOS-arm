@@ -1549,8 +1549,12 @@ usb_msc_sectors: .skip 8        // capacity in 512-byte sectors (0: no disk)
 usb_reserve:
     frame
     sub sp, sp, #16
+    bl plat_pi_model
     mov x2, #0xffffffff         // AllocateMaxAddress: below 4 GiB, so a
-    str x2, [sp]                // 32-bit (AC64 = 0) controller can reach it
+    mov x3, #0x3fffffff         // 32-bit (AC64 = 0) controller can reach it;
+    cmp x0, #4                  // below 1 GiB on a Pi 4, the PCIe inbound
+    csel x2, x3, x2, eq         // window (src/bcm2711_pcie.S)
+    str x2, [sp]
     mov x0, #1
     mov x1, #2                  // EfiLoaderData
     mov x2, #USB_DMA_PAGES
@@ -1586,6 +1590,14 @@ usb_boot:
     cbz x0, 9f
     bl usb_core_init
     cbnz x0, 9f
+    bl plat_pi_model            // Raspberry Pi 4: the VL805 behind the
+    cmp x0, #4                  // BCM2711 PCIe root (src/bcm2711_pcie.S)
+    b.ne 2f
+    bl pcie_pi4_start
+    cbz x0, 2f                  // no controller there: try ACPI's ECAM
+    bl xhci_attach_mmio
+    b 9f
+2:
     ldv x0, plat_ecam
     cbz x0, 1f
     bl xhci_init
