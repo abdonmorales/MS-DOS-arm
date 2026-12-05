@@ -86,6 +86,7 @@ efi_main:
 2:
     bl puts
 1:
+    bl usb_boot                 // native mode: USB keyboard and disk
     bl fat_print_backend
     bl blk_init                 // native: further disks and partitions
     adrp x0, boot_read_only     // live system (CD/ISO): A: cannot be written,
@@ -106,6 +107,7 @@ efi_main:
     address x0, dbg_msg_config
     bl dbg_mark
     bl config_process
+    bl usb_mount                // the USB disk after the DEVICE= drives
     address x0, dbg_msg_command
     bl dbg_mark
     address x0, config_shell_program
@@ -1281,6 +1283,9 @@ selftest_saved_cwd: .skip 256
 .include "src/usercheck.S"
 .include "src/sdhci.S"
 .include "src/vnet.S"
+.include "src/usb.S"
+.include "src/xhci.S"
+.include "src/dwc2.S"
 .include "src/dbguart.S"
 .include "src/debug.S"
 .include "src/fbcon.S"

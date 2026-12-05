@@ -6,6 +6,12 @@ All notable changes to ARM DOS are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- A polled USB host stack for native mode: xHCI (PCI) and the Raspberry
+  Pi 3's DWC2, hubs, a USB keyboard as console input, and USB disks as a
+  drive letter (`make usb-test`).
+
 ## [0.1.0] - 2026-11-29
 
 The first ARM DOS release: MS-DOS 4.0 re-implemented in AArch64 assembly.
