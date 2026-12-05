@@ -891,7 +891,7 @@ plat_pi_check:
     cmp x0, #4
     b.ne 4f
     bl plat_pi4_probe           // only now touch the Pi 4's EMMC2
-    cbnz x0, 2f
+    cbnz x0, 5f
 4:
     address x0, dbg_msg_pi_native
     bl dbg_mark
@@ -901,6 +901,10 @@ plat_pi_check:
     add sp, sp, #16
 2:
     address x0, dbg_msg_pi_fw
+    b 6f
+5:
+    address x0, dbg_msg_pi4_probe  // NATIVE.ON is there, EMMC2 is not
+6:
     bl dbg_mark
     mov x0, #2
     unframe
@@ -2113,6 +2117,7 @@ dbg_msg_uart: .asciz "console UART (ACPI SPCR or device tree) base="
 dbg_msg_uart_type: .asciz "  UART type (0 PL011, 1 mini UART/16550 32-bit, 2-3 16550 8-bit)="
 dbg_msg_ecam: .asciz "  PCI ECAM (0: none, Raspberry Pi path)="
 dbg_msg_pi_native: .asciz "Pi: \\NATIVE.ON found, going native"
+dbg_msg_pi4_probe: .asciz "Pi 4: EMMC2 probe failed, staying on UEFI"
 dbg_msg_pi_fw: .asciz "Pi: no \\NATIVE.ON, staying on UEFI"
 dbg_msg_ebs: .asciz "exit boot services"
 dbg_msg_native: .asciz "boot services exited, UART direct, vectors set, EL="
