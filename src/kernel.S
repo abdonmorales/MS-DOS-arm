@@ -1286,6 +1286,7 @@ selftest_saved_cwd: .skip 256
 .include "src/vnet.S"
 .include "src/usb.S"
 .include "src/xhci.S"
+.include "src/bcm2711_pcie.S"
 .include "src/dwc2.S"
 .include "src/dbguart.S"
 .include "src/debug.S"
