@@ -10,7 +10,6 @@
 .equ PLAT_GRANULE_SHIFT, 16             // 64 KiB arena granules
 .equ PLAT_GRANULES, 512
 .equ VQ_SIZE, 8
-.equ PI_EMMC, 0x3f300000              // BCM2837 Arasan SDHCI
 
 .section .text
 
@@ -491,12 +490,18 @@ platform_go_native:
     bl dbg_mark_hex
     ldv x2, plat_uart
     cbz x2, plat_fail
-    ldv x2, plat_ecam
-    cbnz x2, 11f
-    bl plat_pi_check            // no PCI: a Raspberry Pi 3 that opted in?
-    cbnz x0, plat_fail
+    // A Raspberry Pi 3 or 4 that opted in, checked before PCI: the Pi 4's
+    // ACPI tables may list its PCIe (USB) root, which holds no boot disk.
+    bl plat_pi_check
+    cbnz x0, 10f
     mov x2, #1
     stv x2, plat_disk_kind, x3
+    b 11f
+10:
+    cmp x0, #1                  // a Pi in firmware mode: no PCI scan either
+    b.ne plat_fail
+    ldv x2, plat_ecam
+    cbz x2, plat_fail
     b 11f
 .ifdef ROM_BUILD
 // ROM builds: A: is in memory, so leaving firmware takes only a console
@@ -542,11 +547,15 @@ plat_rom_native:
     cbz x0, plat_fail
     stv x0, vio_queue, x2
     ldv x2, plat_disk_kind
-    cbnz x2, 12f
+    cbz x2, 13f
+    bl plat_pi_reserve          // SD DMA pages below 1 GiB (src/rpi.S)
+    b 14f                       // and no PCI scan on a Pi
+13:
     bl plat_find_disk
     cbnz x0, plat_fail
 12:
     bl vnet_probe               // virtio-net, if any (src/vnet.S)
+14:
     address x0, dbg_msg_ebs     // the last line through the firmware console
     bl dbg_mark
     bl fbcon_capture            // the GOP framebuffer, if any (src/fbcon.S)
@@ -624,12 +633,11 @@ plat_rom_native:
     mov x0, #0
     leave
 51:
-    // Raspberry Pi 3: the SD card on the Arasan controller, from scratch.
+    // Raspberry Pi: the SD card on the Pi 3's Arasan controller or the
+    // Pi 4's EMMC2, from scratch (src/rpi.S).
     address x0, dbg_msg_sd
     bl dbg_mark
-    movz x0, #(PI_EMMC & 0xffff)
-    movk x0, #(PI_EMMC >> 16), lsl #16
-    bl sd_init
+    bl plat_pi_sd_start
     cbz x0, 6f
     bl dbg_sd_failed
     b plat_dead
@@ -861,31 +869,41 @@ plat_acpi_fail:
     leave
 
 // ---------------------------------------------------------------------------
-// Raspberry Pi 3 (BCM2837): no PCI, the console UART in the peripheral
-// window at 3F000000h, and the SD card on the Arasan SDHCI (src/sdhci.S).
+// Raspberry Pi 3 and 4 (src/rpi.S): no PCI disk, the console UART in the peripheral
+// window (3F000000h, FE000000h), the SD card on the Arasan or EMMC2 SDHCI.
 // Native mode there has not been validated on a physical board yet, so it
 // is used only when the boot volume has \NATIVE.ON; otherwise the Pi stays
 // in firmware mode.
 
-// Returns x0 = 0 to run the Pi natively.
+// Returns x0 = 0 to run the Pi natively, 1 when this is not a Pi, 2 for a
+// Pi that stays in firmware mode.
 plat_pi_check:
     frame
-    ldv x0, plat_uart
-    lsr x0, x0, #24
-    cmp x0, #0x3f
-    b.ne 1f
+    bl plat_pi_model            // src/rpi.S: 3, 4 or not a Pi
+    cbz x0, 1f
+    str x0, [sp, #-16]!
     address x0, plat_pi_marker
     mov x1, #0
     bl dos_open
-    cbnz x1, 2f
+    cbnz x1, 3f
     bl dos_close
+    ldr x0, [sp], #16
+    cmp x0, #4
+    b.ne 4f
+    bl plat_pi4_probe           // only now touch the Pi 4's EMMC2
+    cbnz x0, 2f
+4:
     address x0, dbg_msg_pi_native
     bl dbg_mark
     mov x0, #0
     unframe
+3:
+    add sp, sp, #16
 2:
     address x0, dbg_msg_pi_fw
     bl dbg_mark
+    mov x0, #2
+    unframe
 1:
     mov x0, #1
     unframe
@@ -2089,13 +2107,13 @@ plat_exc_process: .asciz "Program terminated by CPU exception.\r\n"
 plat_exc_halt: .asciz "Kernel halted.\r\n"
 plat_disk_lost: .asciz "\r\nBoot disk did not restart after leaving firmware.\r\n"
 plat_native_message: .asciz "Platform: native AArch64 kernel (firmware exited; PL011 console, virtio-blk disk)\r\n"
-plat_pi_message: .asciz "Platform: native AArch64 kernel (firmware exited; Raspberry Pi 3 UART console, SD card)\r\n"
+plat_pi_message: .asciz "Platform: native AArch64 kernel (firmware exited; Raspberry Pi UART console, SD card)\r\n"
 plat_pi_marker: .asciz "A:\\NATIVE.ON"
 dbg_msg_uart: .asciz "console UART (ACPI SPCR or device tree) base="
 dbg_msg_uart_type: .asciz "  UART type (0 PL011, 1 mini UART/16550 32-bit, 2-3 16550 8-bit)="
 dbg_msg_ecam: .asciz "  PCI ECAM (0: none, Raspberry Pi path)="
-dbg_msg_pi_native: .asciz "Pi 3: \\NATIVE.ON found, going native"
-dbg_msg_pi_fw: .asciz "Pi 3: no \\NATIVE.ON, staying on UEFI"
+dbg_msg_pi_native: .asciz "Pi: \\NATIVE.ON found, going native"
+dbg_msg_pi_fw: .asciz "Pi: no \\NATIVE.ON, staying on UEFI"
 dbg_msg_ebs: .asciz "exit boot services"
 dbg_msg_native: .asciz "boot services exited, UART direct, vectors set, EL="
 dbg_msg_vio: .asciz "virtio-blk init (0 ok)="

@@ -11,6 +11,26 @@ All notable changes to ARM DOS are recorded here. The format follows
 - A polled USB host stack for native mode: xHCI (PCI) and the Raspberry
   Pi 3's DWC2, hubs, a USB keyboard as console input, and USB disks as a
   drive letter (`make usb-test`).
+- Raspberry Pi 4 native SD card: the kernel recognises a Pi 4 (SPCR UART
+  window, Cortex-A72, EMMC2 registers) and with `\NATIVE.ON` drives the card
+  on EMMC2 (`src/rpi.S`), with the base clock from the firmware mailbox.
+  Verified only on QEMU 9.2 `raspi4b` (`make pi4-test`, skipped without a
+  QEMU that has that machine).
+- SD driver multi-block transfers (CMD18/CMD25, auto-CMD12) and, with DMA, a
+  read-ahead window for the FAT layer's single-sector reads, clamped to the
+  card capacity read from the CSD.
+- SD driver DMA: ADMA2 or SDMA when the controller advertises it, proven by
+  a read-back self-test, with cache maintenance, a bounce buffer below 1 GiB
+  and PIO fallback when a DMA transfer fails but its PIO retry works. The
+  Pi 3 stays on PIO (its controller's capabilities are not trusted). QEMU's Pi models advertise no DMA, so `make pi-test` also
+  runs the driver on QEMU `xlnx-zcu102` and checks every write and read
+  checksum against the card image on the host.
+
+### Changed
+
+- The Pi platform check runs before the PCI one, and a Pi skips the
+  virtio-net scan. The native Pi banner and checkpoints say "Raspberry Pi" /
+  "Pi:" rather than "Pi 3".
 
 ## [0.1.0] - 2026-11-29
 

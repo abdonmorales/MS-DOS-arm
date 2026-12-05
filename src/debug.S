@@ -179,15 +179,18 @@ dbg_sd_failed:
     add x20, x20, #32
     b 1b
 2:
-    sub x2, x19, #0x100000      // GPIO: GPFSEL1 (pins 14/15), 4, 5 (SD slot)
+    and x2, x19, #0xff000000    // GPIO, peripherals + 200000h (Pi 3 and 4):
+    add x2, x2, #0x200000       // GPFSEL1 (pins 14/15), 4, 5 (Pi 3 SD slot)
     ldr w1, [x2, #0x04]
     address x0, dbg_msg_gpfsel1
     bl dbg_mark_hex
-    sub x2, x19, #0x100000
+    and x2, x19, #0xff000000
+    add x2, x2, #0x200000
     ldr w1, [x2, #0x10]
     address x0, dbg_msg_gpfsel4
     bl dbg_mark_hex
-    sub x2, x19, #0x100000
+    and x2, x19, #0xff000000
+    add x2, x2, #0x200000
     ldr w1, [x2, #0x14]
     address x0, dbg_msg_gpfsel5
     bl dbg_mark_hex

@@ -10,7 +10,7 @@ SOURCES := $(wildcard src/*.S)
 FIXTURES := $(wildcard fixtures/*)
 
 .SECONDARY:
-.PHONY: all payloads image pi-image unit smoke smoke-firmware smoke-el2 check validate snapshot fat-test pi-test usb-test fb-test net-test iso iso-test rom-generic rom-pi rom-test sdk sdk-test clean
+.PHONY: all payloads image pi-image unit smoke smoke-firmware smoke-el2 check validate snapshot fat-test pi-test usb-test fb-test net-test iso iso-test rom-generic rom-pi rom-test sdk sdk-test pi4-test clean
 all: $(BUILD)/BOOTAA64.EFI payloads
 image: $(BUILD)/msdos-arm64.img
 iso: $(BUILD)/armdos.iso
@@ -93,14 +93,30 @@ $(BUILD)/usbtest.bin: tests/pi/usbtest.S tests/pi/link.ld src/usb.S src/dwc2.S |
 	$(LD) -T tests/pi/link.ld --no-warn-rwx-segments -o $(BUILD)/usbtest.elf $(BUILD)/usbtest.o
 	$(OBJCOPY) -O binary $(BUILD)/usbtest.elf $@
 
-# The Pi 3 SD card and UART drivers, bare metal on QEMU raspi3b.
-pi-test: $(BUILD)/sdtest.bin $(BUILD)/msdos-arm64.img
-	$(PYTHON) tools/pi_test.py $(BUILD)/sdtest.bin $(BUILD)/msdos-arm64.img
+# The Pi SD card (src/sdhci.S) and UART drivers, bare metal: QEMU raspi3b
+# (PIO, multi-block, read-ahead) and xlnx-zcu102 (the same driver on an
+# SDHCI that advertises SDMA and ADMA2). pi4-test needs QEMU >= 9.0 for
+# raspi4b (EMMC2); point QEMU_PI4 at one, by default .qemu/ (git-ignored).
+QEMU_PI4 ?= $(wildcard .qemu/build/qemu-system-aarch64)
+pi-test: $(BUILD)/sdtest.bin $(BUILD)/sdtest-zynq.elf $(BUILD)/msdos-arm64.img
+	$(PYTHON) tools/pi_test.py $(BUILD)/sdtest.bin $(BUILD)/msdos-arm64.img --zynq $(BUILD)/sdtest-zynq.elf
 
-$(BUILD)/sdtest.bin: tests/pi/sdtest.S tests/pi/link.ld src/sdhci.S src/dbguart.S | $(BUILD)
-	$(AS) -march=armv8-a -o $(BUILD)/sdtest.o $<
-	$(LD) -T tests/pi/link.ld --no-warn-rwx-segments -o $(BUILD)/sdtest.elf $(BUILD)/sdtest.o
-	$(OBJCOPY) -O binary $(BUILD)/sdtest.elf $@
+pi4-test: $(BUILD)/sdtest4.bin $(BUILD)/msdos-arm64.img
+	@if [ -z "$(QEMU_PI4)" ] || ! "$(QEMU_PI4)" -M help | grep -q '^raspi4b'; then \
+		echo "SKIP: pi4-test needs a qemu-system-aarch64 with raspi4b (QEMU >= 9.0); set QEMU_PI4=/path/to/it"; \
+	else \
+		$(PYTHON) tools/pi_test.py $(BUILD)/sdtest4.bin $(BUILD)/msdos-arm64.img --board 4 --qemu "$(QEMU_PI4)"; \
+	fi
+
+SDTEST_DEPS := tests/pi/sdtest.S tests/pi/link.ld src/sdhci.S src/dbguart.S | $(BUILD)
+define sdtest_rule
+$(BUILD)/$(1).elf: $(SDTEST_DEPS)
+	$$(AS) -march=armv8-a --defsym BOARD=$(2) -o $(BUILD)/$(1).o $$<
+	$$(LD) -T tests/pi/link.ld --no-warn-rwx-segments -o $$@ $(BUILD)/$(1).o
+endef
+$(eval $(call sdtest_rule,sdtest,3))
+$(eval $(call sdtest_rule,sdtest4,4))
+$(eval $(call sdtest_rule,sdtest-zynq,0))
 
 # The framebuffer console: QEMU virt with ramfb (EDK2 GOP) and the Pi
 # mailbox framebuffer on raspi3b, both read back with screendump.
