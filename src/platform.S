@@ -918,22 +918,18 @@ plat_find_acpi:
     stv x0, plat_uart, x2
     b 6f
 33:
-    // 16550: the GAS access size says the register width (3 dword: 32-bit
-    // registers 4 apart, type 1; 1 byte: bit width 8 means stride 1, type 2;
-    // bit width 32 means stride 4, type 3). Anything else is refused.
+    // 16550: the GAS access size gives the register layout, as Linux reads
+    // it: 3 (dword) 32-bit registers 4 apart (type 1); 1 (byte) or 0
+    // (legacy, unspecified) byte registers 1 apart (type 2). Anything else
+    // (word, qword) is refused.
     ldrb w3, [x26, #43]
-    ldrb w5, [x26, #41]
     mov x4, #1
     cmp w3, #3
     b.eq 34f
-    cmp w3, #1
-    b.ne 6f
     mov x4, #2
-    cmp w5, #8
-    b.eq 34f
-    mov x4, #3
-    cmp w5, #32
-    b.ne 6f
+    cmp w3, #1
+    b.ls 34f
+    b 6f
 34:
     mov x27, x4
     add x0, x26, #44

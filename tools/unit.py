@@ -691,10 +691,11 @@ SPCR_CASES = [
     ('SBSA 32-bit only (0d)', 0x0d, 0, 32, 3, (0x9000000, 0)),
     ('16550 dword (0)', 0x00, 0, 32, 3, (0x9000000, 1)),
     ('16550 byte stride 1 (0)', 0x00, 0, 8, 1, (0x9000000, 2)),
-    ('16550 byte stride 4 (12h)', 0x12, 0, 32, 1, (0x9000000, 3)),
+    ('16550 byte, width 32 still stride 1 (12h)', 0x12, 0, 32, 1, (0x9000000, 2)),
+    ('16550 legacy access size 0', 0x00, 0, 8, 0, (0x9000000, 2)),
     ('16550 dword (12h)', 0x12, 0, 8, 3, (0x9000000, 1)),
     ('16550 word access refused', 0x12, 0, 16, 2, (0, 0)),
-    ('16550 byte with odd width refused', 0x00, 0, 16, 1, (0, 0)),
+    ('16550 qword access refused', 0x00, 0, 64, 4, (0, 0)),
     ('16550 in I/O space refused', 0x00, 1, 8, 1, (0, 0)),
     ('unknown interface refused', 0x05, 0, 32, 3, (0, 0)),
 ]
