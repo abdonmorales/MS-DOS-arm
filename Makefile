@@ -10,7 +10,7 @@ SOURCES := $(wildcard src/*.S)
 FIXTURES := $(wildcard fixtures/*)
 
 .SECONDARY:
-.PHONY: all payloads image pi-image unit smoke smoke-firmware smoke-el2 check validate snapshot fat-test pi-test fb-test net-test iso iso-test rom-generic rom-pi rom-test sdk sdk-test clean
+.PHONY: all payloads image pi-image unit smoke smoke-firmware smoke-el2 check validate snapshot fat-test pi-test usb-test fb-test net-test iso iso-test rom-generic rom-pi rom-test sdk sdk-test pi4-test clean
 all: $(BUILD)/BOOTAA64.EFI payloads
 image: $(BUILD)/msdos-arm64.img
 iso: $(BUILD)/armdos.iso
@@ -81,14 +81,42 @@ PAYLOADS := $(foreach p,$(PROGRAM_NAMES),$(BUILD)/$(call upper,$(p)).EXE) \
 # After PAYLOADS is set: a rule's prerequisites expand when it is read.
 payloads: $(PAYLOADS)
 
-# The Pi 3 SD card and UART drivers, bare metal on QEMU raspi3b.
-pi-test: $(BUILD)/sdtest.bin $(BUILD)/msdos-arm64.img
-	$(PYTHON) tools/pi_test.py $(BUILD)/sdtest.bin $(BUILD)/msdos-arm64.img
+# The USB host stack on QEMU virt: xHCI, a keyboard driven through the QEMU
+# monitor, a USB disk read and written (checked with mtools), and a hub.
+# Then the Pi 3 DWC2 driver bare metal on QEMU raspi3b (behind QEMU's hub).
+usb-test: image $(BUILD)/usbtest.bin
+	$(PYTHON) tools/usb_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --log $(BUILD)/usb.log
+	$(PYTHON) tools/pi_usb_test.py $(BUILD)/usbtest.bin
 
-$(BUILD)/sdtest.bin: tests/pi/sdtest.S tests/pi/link.ld src/sdhci.S src/dbguart.S | $(BUILD)
-	$(AS) -march=armv8-a -o $(BUILD)/sdtest.o $<
-	$(LD) -T tests/pi/link.ld --no-warn-rwx-segments -o $(BUILD)/sdtest.elf $(BUILD)/sdtest.o
-	$(OBJCOPY) -O binary $(BUILD)/sdtest.elf $@
+$(BUILD)/usbtest.bin: tests/pi/usbtest.S tests/pi/link.ld src/usb.S src/dwc2.S | $(BUILD)
+	$(AS) -march=armv8-a -o $(BUILD)/usbtest.o $<
+	$(LD) -T tests/pi/link.ld --no-warn-rwx-segments -o $(BUILD)/usbtest.elf $(BUILD)/usbtest.o
+	$(OBJCOPY) -O binary $(BUILD)/usbtest.elf $@
+
+# The Pi SD card (src/sdhci.S) and UART drivers, bare metal: QEMU raspi3b
+# (PIO, multi-block, read-ahead) and xlnx-zcu102 (the same driver on an
+# SDHCI that advertises SDMA and ADMA2). pi4-test needs QEMU >= 9.0 for
+# raspi4b (EMMC2); point QEMU_PI4 at one, by default .qemu/ (git-ignored).
+QEMU_PI4 ?= $(wildcard .qemu/build/qemu-system-aarch64)
+pi-test: $(BUILD)/sdtest.bin $(BUILD)/sdtest-zynq.elf $(BUILD)/msdos-arm64.img
+	$(PYTHON) tools/pi_test.py $(BUILD)/sdtest.bin $(BUILD)/msdos-arm64.img --zynq $(BUILD)/sdtest-zynq.elf
+
+pi4-test: $(BUILD)/sdtest4.bin $(BUILD)/msdos-arm64.img
+	@if [ -z "$(QEMU_PI4)" ] || ! "$(QEMU_PI4)" -M help | grep -q '^raspi4b'; then \
+		echo "SKIP: pi4-test needs a qemu-system-aarch64 with raspi4b (QEMU >= 9.0); set QEMU_PI4=/path/to/it"; \
+	else \
+		$(PYTHON) tools/pi_test.py $(BUILD)/sdtest4.bin $(BUILD)/msdos-arm64.img --board 4 --qemu "$(QEMU_PI4)"; \
+	fi
+
+SDTEST_DEPS := tests/pi/sdtest.S tests/pi/link.ld src/sdhci.S src/dbguart.S | $(BUILD)
+define sdtest_rule
+$(BUILD)/$(1).elf: $(SDTEST_DEPS)
+	$$(AS) -march=armv8-a --defsym BOARD=$(2) -o $(BUILD)/$(1).o $$<
+	$$(LD) -T tests/pi/link.ld --no-warn-rwx-segments -o $$@ $(BUILD)/$(1).o
+endef
+$(eval $(call sdtest_rule,sdtest,3))
+$(eval $(call sdtest_rule,sdtest4,4))
+$(eval $(call sdtest_rule,sdtest-zynq,0))
 
 # The framebuffer console: QEMU virt with ramfb (EDK2 GOP) and the Pi
 # mailbox framebuffer on raspi3b, both read back with screendump.
@@ -167,7 +195,7 @@ MKIMAGE ?= mkimage
 ROM_GENERIC := $(BUILD)/rom-generic
 ROM_PI := $(BUILD)/rom-pi
 rom-generic: $(ROM_GENERIC)/ARMDOS.EFI $(ROM_GENERIC)/armdos-rom.itb $(ROM_GENERIC)/armdos-rom-flash.bin
-rom-pi: $(ROM_PI)/armdos-rom-pi3.img $(ROM_PI)/armdos-rom-pi4.img
+rom-pi: $(ROM_PI)/armdos-rom-pi3.img $(ROM_PI)/armdos-rom-pi4.img $(ROM_PI)/armdos-rom-pi5.img
 
 # native.cfg holds the NATIVE setting a ROM build was made with; it is
 # rewritten (and the ROM disk rebuilt) only when the setting changes.

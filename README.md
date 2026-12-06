@@ -35,6 +35,12 @@ What to expect:
   `ARMDOS.EFI`, carries a read-only drive A: and boots from an SD card, a USB
   stick, the network or SPI/NOR flash through U-Boot, with no disk at all
   (see [ROM builds](#rom-builds-raspberry-pi-and-embedded-boards)).
+- **Many boards, and Apple Silicon.** Any AArch64 machine whose firmware
+  starts EFI applications runs ARM DOS (Pi 3/4/5 and Zero 2 W, Rockchip,
+  Allwinner, NXP i.MX, Amlogic, ARM servers, cloud VMs); see
+  [docs/BOARDS.md](docs/BOARDS.md). Apple Silicon Macs run it in QEMU/HVF,
+  UTM, VMware Fusion or Parallels, or on the bare metal through Asahi's
+  m1n1 + U-Boot; see [docs/APPLE-SILICON.md](docs/APPLE-SILICON.md).
 - **A real Raspberry Pi 3 has not been booted yet.** Its native drivers pass
   their tests on QEMU's `raspi3b` model; only a physical board can confirm
   them (see [PORT_STATUS.md](PORT_STATUS.md), milestone 8).
@@ -153,7 +159,7 @@ make smoke CROSS_COMPILE=aarch64-elf- FIRMWARE=$(brew --prefix)/share/qemu/edk2-
 | `make iso` | `build/armdos.iso`, the live ISO with the release file set |
 | `make pi-image` | `build/msdos-arm64-pi3.img`, a 128 MiB Raspberry Pi 3 SD-card image (downloads the pinned [Pi 3 UEFI firmware](https://github.com/pftf/RPi3/releases/tag/v1.53.1)) |
 | `make rom-generic` | `build/rom-generic/`: `ARMDOS.EFI` (kernel with a built-in read-only A:), `armdos-rom.itb` (FIT image for U-Boot) and `armdos-rom-flash.bin` (64 MiB NOR flash image); needs `mkimage` from u-boot-tools |
-| `make rom-pi` | `build/rom-pi/`: `armdos-rom-pi3.img` and `armdos-rom-pi4.img`, 64 MiB Pi 3 and Pi 4 boot images with the ROM build (downloads the pinned Pi 3 and [Pi 4 UEFI firmware](https://github.com/pftf/RPi4/releases/tag/v1.42)) |
+| `make rom-pi` | `build/rom-pi/`: `armdos-rom-pi3.img`, `armdos-rom-pi4.img` and `armdos-rom-pi5.img`, 64 MiB Pi 3, Pi 4 and Pi 5 boot images with the ROM build (downloads the pinned Pi 3, [Pi 4](https://github.com/pftf/RPi4/releases/tag/v1.42) and [Pi 5](https://github.com/worproject/rpi5-uefi/releases/tag/v0.3) UEFI firmware) |
 | `make clean` | Removes `build/` |
 
 `CROSS_COMPILE` selects the binutils prefix (default `aarch64-linux-gnu-`).
@@ -177,7 +183,7 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `data/country/` | The MS-DOS 4.0 country tables (`MKCNTRY.ASM` data segment) that `COUNTRY.SYS` is built from |
 | `fixtures/` | Files copied onto the test disk image (batch files, `CONFIG.SYS`, `PRIMES.BAS`, ...) |
 | `tools/` | Image, ISO and PE32+ packagers, the QEMU launcher and the test drivers |
-| `tests/` | Host-side FAT tests and the bare-metal Pi 3 driver test |
+| `tests/` | Host-side FAT tests and the bare-metal Pi driver tests |
 | `images/` | Where `tools/fetch_release.py` puts release downloads (not committed; images are on the [Releases page](https://github.com/abdonmorales/MS-DOS-arm/releases/latest)) |
 | `.github/workflows/` | CI on every push and pull request, a nightly fuzz/validate run, and the tag-triggered Release build |
 | [ABI.md](ABI.md) | The native program ABI: every DOS function from 00h to 6Ch |
@@ -191,8 +197,10 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `make smoke` | Boots the test image in QEMU and checks about 330 console commands in native mode, then `fsck.fat` on the disk; then a second boot with five more virtio-blk disks (MBR with an extended partition, GPT, corrupt tables, a blank disk) checks `DIR`, `COPY` across drives, `CHKDSK` and a native `INSTALL`, and runs `fsck.fat` on every volume |
 | `make smoke-firmware` | The same checks with ACPI hidden, so the kernel stays in firmware mode |
 | `make fat-test` | Stress-tests `src/fat.S` on FAT12/16/32 images under `qemu-aarch64` (needs `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross`, `qemu-user`) |
-| `make pi-test` | The Pi 3 SD-card and UART drivers, bare metal on QEMU `raspi3b` |
+| `make pi-test` | The Pi SD-card (SDHCI) and UART drivers, bare metal on QEMU `raspi3b`, plus the driver's ADMA2/SDMA paths on QEMU `xlnx-zcu102` |
+| `make pi4-test` | The same driver on the Pi 4's EMMC2 on QEMU `raspi4b`; needs QEMU 9.0 or later (`QEMU_PI4=/path/to/qemu-system-aarch64`, default `.qemu/build/`), otherwise prints SKIP |
 | `make net-test` | virtio-net, the E1h packet driver and `TFTP.EXE` on QEMU user networking: GET from slirp's TFTP server (100 KiB, checked by hash), PUT, netascii and lost/duplicate packets against a small server in the test |
+| `make usb-test` | The USB host stack: QEMU `virt` with `qemu-xhci`, a USB keyboard typed into through the QEMU monitor's `sendkey` and a USB disk read and written as a drive letter (checked with `fsck.fat` and mtools), again behind a `usb-hub`; then the Pi 3 DWC2 driver bare metal on `raspi3b` |
 | `make fb-test` | The framebuffer console: QEMU `virt` with `ramfb` and the Pi mailbox framebuffer on `raspi3b`, screens read back with `screendump` and decoded against the font |
 | `make iso-test` | Live boot as CD and USB stick, `INSTALL` to blank disks, a boot of the installed disk, and a reproducible ISO |
 | `make validate` | Both disk images: FAT checks, payload comparison and a QEMU boot; writes `build/validation.json` |
@@ -375,8 +383,9 @@ firmware can load an EFI application:
 only a console UART, so a ROM build can run natively on boards ARM DOS has
 no disk driver for. It finds the UART through ACPI SPCR or, on device-tree
 firmware such as U-Boot, through `/chosen` `stdout-path` (PL011, SBSA UART,
-16550/8250 including DesignWare, and the BCM2835 mini UART; bus `ranges` are
-followed). Native mode is opt-in: it is used only when the ROM disk holds
+16550/8250 including DesignWare and MediaTek, the BCM2835 mini UART, NXP
+i.MX UART and LPUART, Samsung/Apple S5L and Amlogic Meson; bus `ranges` are
+followed; the full list is in [docs/BOARDS.md](docs/BOARDS.md)). Native mode is opt-in: it is used only when the ROM disk holds
 `\NATIVE.ON`, and then the console is the serial UART only (HDMI and USB
 keyboards stop once the firmware is left). Without it, or with a UART the
 kernel does not know, the build stays in UEFI firmware mode and uses the
@@ -386,16 +395,19 @@ ROM disk by default and `make rom-pi` does not:
 | Target | Boards | `NATIVE.ON` by default |
 | --- | --- | --- |
 | `make rom-generic` | Any ARM64 board with UEFI firmware: EDK2, or U-Boot with its UEFI support (on by default for ARM64 boards) | Yes (`GENERIC_NATIVE=0` to turn off): embedded boards usually have a serial console |
-| `make rom-pi` | Raspberry Pi 3B/3B+ and Pi 4B/400/CM4, with the pinned [pftf](https://github.com/pftf) UEFI firmware | No (`PI_NATIVE=1` to turn on): the Pi is usually used with HDMI and a USB keyboard |
+| `make rom-pi` | Raspberry Pi 3B/3B+/Zero 2 W/CM3 and Pi 4B/400/CM4, with the pinned [pftf](https://github.com/pftf) UEFI firmware, and Pi 5 with [rpi5-uefi](https://github.com/worproject/rpi5-uefi) v0.3 | No (`PI_NATIVE=1` to turn on): the Pi is usually used with HDMI and a USB keyboard |
 
-Write `armdos-rom-pi3.img` or `armdos-rom-pi4.img` to an SD card or USB stick
+Write `armdos-rom-pi3.img` (also for the Pi Zero 2 W), `armdos-rom-pi4.img`
+or `armdos-rom-pi5.img` to an SD card or USB stick
 (at least 64 MiB) with Raspberry Pi Imager's custom-image option. (A Pi 3B,
 unlike the 3B+ and the Pi 4, boots from USB only after its USB boot bit has
 been set once from Raspberry Pi OS.) The Pi's
 real boot ROM is inside the chip and cannot be replaced, and on the Pi 4 the
 EEPROM holds only the Pi's own bootloader, so a card that DOS never writes
-is the closest the Pi comes to a ROM OS. The Pi 5 has no supported UEFI
-firmware yet. Microcontrollers (Cortex-M) cannot run ARM DOS, which needs a
+is the closest the Pi comes to a ROM OS. The Pi 5's UEFI firmware
+(rpi5-uefi) is archived by its authors and was tested on BCM2712 C1 boards;
+newer D0 boards may need a newer EEPROM bootloader first. Its native console
+is the PL011 on the Pi 5's 3-pin debug-UART connector. Microcontrollers (Cortex-M) cannot run ARM DOS, which needs a
 64-bit Cortex-A core.
 
 The ROM disk's files are the release file set of the live ISO
@@ -454,6 +466,19 @@ environment variables `IP`, `NETMASK` and `GATEWAY` (defaults suit QEMU's
 `TFTP -i 10.0.2.2 GET FILE` fetches `DIR/FILE`; QEMU's built-in server is
 read-only and binary only. Firmware mode has no network.
 
+USB (native mode only, polled): `src/xhci.S` drives a PCI xHCI controller
+(class 0C0330h, found through the same ECAM), `src/dwc2.S` the Raspberry Pi
+3's DesignWare OTG core, and `src/usb.S` holds enumeration, a hub driver, a
+HID boot-protocol keyboard and USB mass storage (Bulk-Only Transport, SCSI,
+512-byte sectors). The keyboard is read after the serial UART; keys arrive as
+a terminal would send them (cursor and function keys as VT220 escape
+sequences, Ctrl-C as 03h). A USB disk joins the disk table after `CONFIG.SYS`
+(removable), so its FAT volumes take the next free letters after the fixed
+disks and the `CONFIG.SYS` drives. Devices are found once at
+boot (no hot-plug). With QEMU, add for example `-device qemu-xhci -device
+usb-kbd -drive file=usb.img,if=none,id=u,format=raw -device
+usb-storage,drive=u`.
+
 ## Raspberry Pi 3
 
 `make pi-image` builds a 128 MiB SD-card image for the Pi 3B/3B+ (not
@@ -462,13 +487,21 @@ firmware](https://github.com/pftf/RPi3). Write it with Raspberry Pi
 Imager's custom-image option to a card of at least 128 MiB. By default the
 Pi stays in firmware mode. To try the native drivers (PL011 or mini UART
 console, SD card on the Arasan SDHCI), create an empty `NATIVE.ON` in the
-card's root; the banner then reads `Raspberry Pi 3 UART console, SD card`.
-In that mode the console is the serial UART on GPIO 14/15 only: HDMI and
-USB keyboards stop working once the firmware is left, so attach a serial
-adapter. If the card cannot be restarted after leaving the firmware, the
+card's root; the banner then reads `Raspberry Pi UART console, SD card`.
+In that mode the console is the serial UART on GPIO 14/15, the screen
+through the VideoCore mailbox framebuffer, and USB keyboards and disks
+through the kernel's own DWC2 driver (behind the board's LAN9514 hub, using
+split transactions; this is verified only on QEMU's `raspi3b`, which has no
+high-speed hub), so keep a serial adapter at hand. If the card cannot be restarted after leaving the firmware, the
 kernel prints `Boot disk did not restart after leaving firmware` and halts;
 delete `NATIVE.ON` to go back to firmware mode. **This has not been tested
 on a physical board.**
+
+The same kernel also recognises a Pi 4 (SPCR UART at `FE2xxxxx`, a
+Cortex-A72 and a sane EMMC2 register block) and, with `NATIVE.ON`, drives
+its SD card on EMMC2 at 3.3 V default speed, with ADMA2/SDMA when the
+controller advertises it (PIO otherwise). There is no Pi 4 SD-card image
+target; this path has only run on QEMU's `raspi4b` (`make pi4-test`).
 First-boot checklist, serial wiring and debug checkpoints: [docs/PI3-BRINGUP.md](docs/PI3-BRINGUP.md).
 
 ## Native Apple Silicon boot

@@ -338,7 +338,7 @@ prn_write:
     ret
 
 // w0 = byte, x1 = how many times to look for room (at least 1): the console
-// UART directly (native mode only; PL011 or 16550-style, as plat_putc_uart).
+// UART directly (native mode only; any plat_uart_type, as plat_putc_uart).
 // Returns x0 = 0 sent, 1 no room. Uses x0-x5 only, so a timer tick may use
 // it with x1 = 1.
 uart_raw_putc:
@@ -360,6 +360,8 @@ uart_raw_putc:
     mov x0, #0
     ret
 3:
+    cmp x3, #4
+    b.hs 7f
     mov x5, #0x14               // LSR: 32-bit registers (types 1, 3)
     cmp x3, #2
     b.ne 4f
@@ -387,6 +389,57 @@ uart_raw_putc:
 6:
     strb w0, [x2]
     mov x0, #0
+    ret
+7:
+    // Types 4-7 (i.MX, LPUART, Samsung/Apple S5L, Amlogic): 32-bit
+    // registers; x0-x4 only.
+    and w0, w0, #0xff
+    cmp x3, #5
+    b.lo 71f
+    b.eq 72f
+    cmp x3, #6
+    b.eq 73f
+    cmp x3, #7
+    b.ne 79f
+74:
+    ldr w4, [x2, #0x0c]         // Amlogic: bit 21 TX FIFO full
+    tbz w4, #21, 741f
+    subs x1, x1, #1
+    b.ne 74b
+    b 78f
+741:
+    str w0, [x2]                // WFIFO
+    b 79f
+71:
+    ldr w4, [x2, #0xb4]         // i.MX UTS: bit 4 TXFULL
+    tbz w4, #4, 711f
+    subs x1, x1, #1
+    b.ne 71b
+    b 78f
+711:
+    str w0, [x2, #0x40]         // URTX
+    b 79f
+72:
+    ldr w4, [x2, #0x14]         // LPUART STAT: bit 23 TDRE
+    tbnz w4, #23, 721f
+    subs x1, x1, #1
+    b.ne 72b
+    b 78f
+721:
+    str w0, [x2, #0x1c]         // DATA
+    b 79f
+73:
+    ldr w4, [x2, #0x10]         // Samsung/Apple UTRSTAT: bit 2 transmitter empty
+    tbnz w4, #2, 731f
+    subs x1, x1, #1
+    b.ne 73b
+78:
+    mov x0, #1                  // no room
+    ret
+731:
+    str w0, [x2, #0x20]         // UTXH
+79:
+    mov x0, #0                  // sent (an unknown type drops the byte)
     ret
 .ltorg
 

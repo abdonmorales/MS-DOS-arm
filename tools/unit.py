@@ -501,7 +501,20 @@ FDT_CASES = [
     ('a UART kind ARM DOS does not drive', '''
         / { #address-cells = <1>; #size-cells = <1>;
             chosen { stdout-path = "/serial@30860000"; };
-            serial@30860000 { compatible = "fsl,imx8mq-uart"; reg = <0x30860000 0x10000>; }; };''', (0, 0)),
+            serial@30860000 { compatible = "fsl,imx8mq-uart"; reg = <0x30860000 0x10000>; }; };''', (0x30860000, 4)),
+    ('an 8-bit big-endian LPUART is not driven', '''
+        / { #address-cells = <1>; #size-cells = <1>;
+            chosen { stdout-path = "/serial@2950000"; };
+            serial@2950000 { compatible = "fsl,vf610-lpuart"; reg = <0x2950000 0x1000>; }; };''', (0, 0)),
+    ('an NXP ls1021a LPUART is not driven', '''
+        / { #address-cells = <1>; #size-cells = <1>;
+            chosen { stdout-path = "/serial@2950000"; };
+            serial@2950000 { compatible = "fsl,ls1021a-lpuart"; reg = <0x2950000 0x1000>; }; };''', (0, 0)),
+    ('MediaTek 16550 with 32-bit registers', '''
+        / { #address-cells = <1>; #size-cells = <1>;
+            chosen { stdout-path = "/serial@11002000"; };
+            serial@11002000 { compatible = "mediatek,mt6577-uart", "mediatek,mt6765-uart";
+                              reg = <0x11002000 0x400>; reg-shift = <2>; reg-io-width = <4>; }; };''', (0x11002000, 1)),
     ('a bus without ranges is not memory-mapped', '''
         / { #address-cells = <1>; #size-cells = <1>;
             chosen { stdout-path = "/bus/uart@10"; };
@@ -546,6 +559,22 @@ FDT_CASES = [
             uart@1000 { compatible = "arm,pl011"; reg = <0x1000 0x100>; status = "okay"; }; };''', (0x1000, 0)),
 ]
 
+# One case per accepted compatible of the NXP, Samsung/Apple and Amlogic
+# UARTs: (compatible, plat_uart_type).
+for _compatible, _type in [
+        ('fsl,imx8mq-uart', 4), ('fsl,imx8mm-uart', 4), ('fsl,imx8mn-uart', 4),
+        ('fsl,imx8mp-uart', 4), ('fsl,imx6q-uart', 4), ('fsl,imx21-uart', 4),
+        ('fsl,imx8qxp-lpuart', 5), ('fsl,imx8ulp-lpuart', 5),
+        ('fsl,imx7ulp-lpuart', 5), ('fsl,imx93-lpuart', 5),
+        ('apple,s5l-uart', 6), ('samsung,exynos4210-uart', 6),
+        ('amlogic,meson-gx-uart', 7), ('amlogic,meson-ao-uart', 7)]:
+    FDT_CASES.append((_compatible, f'''
+        / {{ #address-cells = <2>; #size-cells = <2>;
+            chosen {{ stdout-path = "/serial@12340000"; }};
+            serial@12340000 {{ compatible = "{_compatible}", "other,uart";
+                              reg = <0x0 0x12340000 0x0 0x1000>; }}; }};''', (0x12340000, _type)))
+
+
 
 def test_fdt_console(kernel):
     """plat_fdt_console: the console UART from /chosen stdout-path in device
@@ -576,6 +605,137 @@ def test_fdt_console(kernel):
         raise AssertionError('a blob without the FDT magic was accepted')
     return calls + 1
 
+
+
+# Registers of the types 4-7 console UARTs: (type, status offset, status bit,
+# bit set when the transmitter has room, TX data offset, RX data-ready bit set
+# means data (True) or empty (False), RX data offset).
+UART_REGS = [
+    (4, 0xb4, 4, False, 0x40, 0x98, 0, True, 0x00),    # i.MX: UTS TXFULL, USR2 RDR, URTX/URXD
+    (5, 0x14, 23, True, 0x1c, 0x14, 21, True, 0x1c),   # LPUART: STAT TDRE/RDRF, DATA
+    (6, 0x10, 2, True, 0x20, 0x10, 0, True, 0x24),     # Samsung/Apple: UTRSTAT, UTXH/URXH
+    (7, 0x0c, 21, False, 0x00, 0x0c, 20, False, 0x04), # Meson: STATUS full/empty, WFIFO/RFIFO
+]
+
+
+def test_uart_types(kernel):
+    """plat_putc_uart, plat_poll_key and uart_raw_putc on fake UARTs of types 4-7:
+    the right registers, and the status bits honoured."""
+    uart = SCRATCH + 0x2000
+    cpu = kernel.cpu
+    cpu.mem_write(kernel.address('plat_uart'), uart.to_bytes(8, 'little'))
+    cpu.mem_write(kernel.address('platform_native'), (1).to_bytes(8, 'little'))
+    cpu.mem_write(kernel.address('irq_active'), bytes(8))
+    kernel.stop_at(['usb_poll_key'])        # "no UART byte" falls to the USB keyboard
+    calls = 0
+
+    def put(offset, value):
+        cpu.mem_write(uart + offset, value.to_bytes(4, 'little'))
+
+    def get(offset):
+        return int.from_bytes(cpu.mem_read(uart + offset, 4), 'little')
+
+    for kind, tx_status, tx_bit, tx_ready, tx_data, rx_status, rx_bit, rx_set, rx_data in UART_REGS:
+        cpu.mem_write(kernel.address('plat_uart_type'), kind.to_bytes(8, 'little'))
+        for putc, args in (('plat_putc_uart', ()), ('uart_raw_putc', (1,))):
+            cpu.mem_write(uart, bytes(0x200))
+            put(tx_status, (1 << tx_bit) if tx_ready else 0)
+            result = kernel.call(putc, 0x141, *args, results=1)[0]
+            calls += 1
+            if get(tx_data) != 0x41 or (args and result != 0):
+                raise AssertionError(f'type {kind} {putc}: data register {get(tx_data):#x}, '
+                                     f'result {result}')
+            if tx_status != tx_data and get(tx_status) != ((1 << tx_bit) if tx_ready else 0):
+                raise AssertionError(f'type {kind} {putc} wrote the status register')
+            if args:    # no room: refused, nothing written
+                cpu.mem_write(uart, bytes(0x200))
+                put(tx_status, 0 if tx_ready else (1 << tx_bit))
+                result = kernel.call(putc, 0x42, *args, results=1)[0]
+                calls += 1
+                if result != 1 or get(tx_data) != 0:
+                    raise AssertionError(f'type {kind} {putc} wrote with no room')
+            # Other registers of the block stay untouched.
+            if any(get(off) for off in range(0, 0x100, 4)
+                   if off not in (tx_status, tx_data)):
+                raise AssertionError(f'type {kind} {putc} wrote an unrelated register')
+        # Receive: data ready, the byte (high bits ignored), then none.
+        cpu.mem_write(uart, bytes(0x200))
+        put(rx_status, (1 << rx_bit) if rx_set else 0)
+        put(rx_data, 0xff00 | 0x61)
+        if rx_status == rx_data:
+            put(rx_data, (1 << rx_bit) | 0x61 if rx_set else 0xff00 | 0x61)
+        got = kernel.call('plat_poll_key', results=1)[0]
+        calls += 1
+        if got != 0x61 or kernel.stopped_at:
+            raise AssertionError(f'type {kind} plat_poll_key = {got:#x}, expected 0x61')
+        put(rx_status, 0 if rx_set else (1 << rx_bit))
+        put(rx_data, 0x61)
+        kernel.call('plat_poll_key', results=1)
+        calls += 1
+        if kernel.stopped_at != 'usb_poll_key':
+            raise AssertionError(f'type {kind} plat_poll_key read a byte with none waiting')
+        # DEL becomes backspace.
+        put(rx_status, (1 << rx_bit) if rx_set else 0)
+        put(rx_data, 0x7f | ((1 << rx_bit) if rx_status == rx_data and rx_set else 0))
+        if kernel.call('plat_poll_key', results=1)[0] != 8:
+            raise AssertionError(f'type {kind} plat_poll_key did not map DEL to backspace')
+        calls += 1
+    return calls
+
+
+# SPCR interface types and GAS fields -> (plat_uart, plat_uart_type); (0, 0) = refused.
+SPCR_CASES = [
+    # (name, interface, space id, bit width, access size, expected)
+    ('PL011 (3)', 3, 0, 32, 3, (0x9000000, 0)),
+    ('SBSA generic (0e)', 0x0e, 0, 32, 3, (0x9000000, 0)),
+    ('SBSA 32-bit only (0d)', 0x0d, 0, 32, 3, (0x9000000, 0)),
+    ('16550 dword (0)', 0x00, 0, 32, 3, (0x9000000, 1)),
+    ('16550 byte stride 1 (0)', 0x00, 0, 8, 1, (0x9000000, 2)),
+    ('16550 byte, width 32 still stride 1 (12h)', 0x12, 0, 32, 1, (0x9000000, 2)),
+    ('16550 legacy access size 0', 0x00, 0, 8, 0, (0x9000000, 2)),
+    ('16550 dword (12h)', 0x12, 0, 8, 3, (0x9000000, 1)),
+    ('16550 word access refused', 0x12, 0, 16, 2, (0, 0)),
+    ('16550 qword access refused', 0x00, 0, 64, 4, (0, 0)),
+    ('16550 in I/O space refused', 0x00, 1, 8, 1, (0, 0)),
+    ('unknown interface refused', 0x05, 0, 32, 3, (0, 0)),
+]
+
+
+def test_spcr(kernel):
+    """plat_find_acpi on a minimal fake EFI system table, RSDP, XSDT and SPCR."""
+    cpu = kernel.cpu
+    base = SCRATCH
+    system_table, config, rsdp, xsdt, spcr = (base + 0x100, base + 0x200, base + 0x300,
+                                              base + 0x400, base + 0x500)
+    guid = bytes(cpu.mem_read(kernel.address('acpi20_guid'), 16))
+    cpu.mem_write(system_table + 104, (1).to_bytes(8, 'little'))
+    cpu.mem_write(system_table + 112, config.to_bytes(8, 'little'))
+    cpu.mem_write(config, guid + rsdp.to_bytes(8, 'little'))
+    cpu.mem_write(rsdp, b'RSD PTR ')
+    cpu.mem_write(rsdp + 15, bytes([2]))
+    cpu.mem_write(rsdp + 24, xsdt.to_bytes(8, 'little'))
+    cpu.mem_write(xsdt, b'XSDT')
+    cpu.mem_write(xsdt + 4, (36 + 8).to_bytes(4, 'little'))
+    cpu.mem_write(xsdt + 36, spcr.to_bytes(8, 'little'))
+    cpu.mem_write(kernel.address('system_table'), system_table.to_bytes(8, 'little'))
+    calls = 0
+    for name, interface, space, width, access, expected in SPCR_CASES:
+        cpu.mem_write(spcr, bytes(0x100))
+        cpu.mem_write(spcr, b'SPCR')
+        cpu.mem_write(spcr + 4, (80).to_bytes(4, 'little'))
+        cpu.mem_write(spcr + 36, bytes([interface]))
+        cpu.mem_write(spcr + 40, bytes([space, width, 0, access]))
+        cpu.mem_write(spcr + 44, (0x9000000).to_bytes(8, 'little'))
+        cpu.mem_write(kernel.address('plat_uart'), bytes(8))
+        cpu.mem_write(kernel.address('plat_uart_type'), bytes(8))
+        result = kernel.call('plat_find_acpi', results=1)[0]
+        calls += 1
+        got = (int.from_bytes(cpu.mem_read(kernel.address('plat_uart'), 8), 'little'),
+               int.from_bytes(cpu.mem_read(kernel.address('plat_uart_type'), 8), 'little'))
+        if result != 0 or got != expected:
+            raise AssertionError(f'SPCR {name}: result {result}, got ({got[0]:#x}, {got[1]}), '
+                                 f'expected ({expected[0]:#x}, {expected[1]})')
+    return calls
 
 
 def test_pe_loader(kernel):
@@ -624,9 +784,47 @@ def test_pe_loader(kernel):
     return calls
 
 
+def test_pcie_math(kernel):
+    """BCM2711 PCIe address, window and size-code arithmetic (src/bcm2711_pcie.S)."""
+    calls = 0
+    for bus, dev, fn in itertools.product((0, 1, 255), (0, 1, 31), (0, 1, 7)):
+        want = (bus << 20) | (dev << 15) | (fn << 12)
+        if kernel.call('pcie_cfg_index', bus, dev, fn, results=1)[0] != want:
+            raise AssertionError(f'pcie_cfg_index({bus},{dev},{fn})')
+        calls += 1
+    if kernel.call('pcie_cfg_index', 1, 0, 0, results=1)[0] != 0x100000:
+        raise AssertionError('VL805 config index is not 100000h')
+    for base, size in ((0x600000000, 0x4000000), (0x600000000, 0x100000),
+                       (0x6fff00000, 0x100000), (0xc0000000, 0x40000000)):
+        base_mb, last_mb = base >> 20, (base + size - 1) >> 20
+        want = [((base_mb & 0xfff) << 4) | ((last_mb & 0xfff) << 20),
+                base_mb >> 12, last_mb >> 12]
+        if kernel.call('pcie_win_regs', base, size) != want:
+            raise AssertionError(f'pcie_win_regs({base:#x},{size:#x})')
+        calls += 1
+    for shift in range(0, 48):
+        want = shift - 15 if shift >= 15 else 0
+        if kernel.call('pcie_size_code', 1 << shift, results=1)[0] != want:
+            raise AssertionError(f'pcie_size_code(2^{shift})')
+        calls += 1
+    for bad in (0, 3, 0x40000001, 0xc0000000):
+        if kernel.call('pcie_size_code', bad, results=1)[0] != 0:
+            raise AssertionError(f'pcie_size_code({bad:#x}) accepted')
+        calls += 1
+    for bar, pci, cpu, size, want in ((0xf8000000, 0xf8000000, 0x600000000, 0x4000000, 0x600000000),
+                                      (0xf8001000, 0xf8000000, 0x600000000, 0x4000000, 0x600001000),
+                                      (0xf7ffffff, 0xf8000000, 0x600000000, 0x4000000, 0),
+                                      (0xfc000000, 0xf8000000, 0x600000000, 0x4000000, 0)):
+        if kernel.call('pcie_bar_cpu', bar, pci, cpu, size, results=1)[0] != want:
+            raise AssertionError(f'pcie_bar_cpu({bar:#x})')
+        calls += 1
+    return calls
+
+
 TESTS = [test_wildcard_strings, test_dates, test_pack_efi_time, test_wildcard_bytes,
          test_dispatcher, test_fdt_console, test_pe_loader, test_unix_to_dos,
-         test_efi_unix, test_rtc_pl031]
+         test_efi_unix, test_rtc_pl031, test_pcie_math, test_uart_types,
+         test_spcr]
 
 
 def run_test(build, nm, test):
