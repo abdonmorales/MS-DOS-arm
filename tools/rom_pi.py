@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Put the Pi ROM build (ARMDOS.EFI) on a Raspberry Pi 3 or 4 boot image.
+"""Put the Pi ROM build (ARMDOS.EFI) on a Raspberry Pi 3, 4 or 5 boot image.
 
 The image is an MBR/FAT32 volume with the pinned pftf UEFI firmware for the
 model and ARMDOS.EFI as \\EFI\\BOOT\\BOOTAA64.EFI. Nothing else of ARM DOS is
@@ -25,7 +25,7 @@ import zipfile
 
 MODELS = {
     '3': {
-        'target': 'Raspberry Pi 3B / 3B+',
+        'target': 'Raspberry Pi 3B / 3B+ / Zero 2 W / CM3',
         'version': '1.53.1',
         'url': 'https://github.com/pftf/RPi3/releases/download/v1.53.1/'
                'RPi3_UEFI_Firmware_v1.53.1.zip',
@@ -43,6 +43,26 @@ MODELS = {
         'license': 'https://raw.githubusercontent.com/pftf/RPi3/'
                    '671c48c7a99c3c5664b347c938e4190ad6aa255f/License.txt',
     },
+    # The Pi 5 boots RPI_EFI.fd from its EEPROM bootloader as an armstub
+    # (config.txt in the zip); no Broadcom boot files are on the card. The
+    # rpi5-uefi project is archived and was tested on BCM2712 C1 boards;
+    # D0 boards may need a newer EEPROM (see docs/BOARDS.md).
+    '5': {
+        'target': 'Raspberry Pi 5',
+        'version': '0.3',
+        'url': 'https://github.com/worproject/rpi5-uefi/releases/download/v0.3/'
+               'RPi5_UEFI_Release_v0.3.zip',
+        'sha256': '2337df318845448ebcc8a6a587d15dccec44b54c665ece21250d2f6170732724',
+        'licenses': [
+            ('https://raw.githubusercontent.com/tianocore/edk2/edk2-stable202402/License.txt',
+             '50ce20c9cfdb0e19ee34fe0a51fc0afe961f743697b068359ab2f862b494df80',
+             'edk2-License.txt', 'LICENSE.TXT'),
+            ('https://raw.githubusercontent.com/ARM-software/arm-trusted-firmware/'
+             'v2.10.0/docs/license.rst',
+             '130d0c6e5159fa454b1e969fd281fa1d388819aefb203f65dd282544b5ab7ba9',
+             'tf-a-license.rst', 'TF-A.TXT'),
+        ],
+    },
 }
 BROADCOM_LICENSE = ('https://raw.githubusercontent.com/raspberrypi/firmware/'
                     'd91dd52c88a3918028a0ca6bbe6fe40e91bee951/boot/LICENCE.broadcom')
@@ -50,6 +70,15 @@ LICENSE_SHA256 = {
     'License.txt': 'f5c8f78f51f9ccf36e4e4cda4d9d70cb37b8161145eb0434e983ce91c3c17087',
     'LICENCE.broadcom': 'c7283ff51f863d93a275c66e3b4cb08021a5dd4d8c1e7acc47d872fbe52d3d6b',
 }
+
+
+def licenses(info):
+    """(url, sha256, cache name, name on the card) of each third-party notice."""
+    if 'licenses' in info:
+        return info['licenses']
+    return [(info['license'], LICENSE_SHA256['License.txt'], 'pftf-License.txt', 'LICENSE.TXT'),
+            (BROADCOM_LICENSE, LICENSE_SHA256['LICENCE.broadcom'], 'LICENCE.broadcom',
+             'BROADCOM.TXT')]
 TOTAL_SECTORS = 131072          # 64 MiB
 START = 2048
 EPOCH = 1749168000              # 2025-06-06, as image.py
@@ -122,12 +151,10 @@ def main():
         (source / 'startup.nsh').write_text('fs0:\\EFI\\BOOT\\BOOTAA64.EFI\r\n')
         # Keep third-party license notices with redistributed firmware.
         cache = args.output.parent
-        shutil.copyfile(cached(info['license'], LICENSE_SHA256['License.txt'],
-                               cache / 'pftf-License.txt', 'the pftf firmware license'),
-                        source / 'LICENSE.TXT')
-        shutil.copyfile(cached(BROADCOM_LICENSE, LICENSE_SHA256['LICENCE.broadcom'],
-                               cache / 'LICENCE.broadcom', 'the Broadcom firmware licence'),
-                        source / 'BROADCOM.TXT')
+        for url, sha256, cache_name, name in licenses(info):
+            shutil.copyfile(cached(url, sha256, cache / cache_name,
+                                   f'the firmware notice {cache_name}'),
+                            source / name)
         mbr = bytearray(512)
         # The Pi's boot ROM wants a FAT LBA partition (type 0Ch), not 0EFh.
         struct.pack_into('<B3sB3sII', mbr, 446,

@@ -8,6 +8,12 @@ All notable changes to ARM DOS are recorded here. The format follows
 
 ### Added
 
+- More boards: native console UARTs for NXP i.MX and LPUART, Samsung/Apple
+  S5L, Amlogic Meson and MediaTek (device tree), and ACPI SPCR 16550 and
+  SBSA 32-bit interfaces. `make rom-pi` also builds a Raspberry Pi 5 image
+  (rpi5-uefi v0.3); the Pi 3 image covers the Pi Zero 2 W. Board matrix in
+  `docs/BOARDS.md`, Apple Silicon VMs and the Asahi m1n1 + U-Boot route in
+  `docs/APPLE-SILICON.md`. None of it verified on physical boards.
 - Raspberry Pi 4 USB (native mode): `src/bcm2711_pcie.S` reuses or brings up
   the BCM2711 PCIe root complex, asks the VideoCore to load the VL805
   firmware and starts the xHCI driver on it. Unverified on hardware (QEMU's

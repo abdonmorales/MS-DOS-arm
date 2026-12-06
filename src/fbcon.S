@@ -617,6 +617,18 @@ fb_draw:
 // ---------------------------------------------------------------------------
 // Finding the screen.
 
+// Before ExitBootServices: x0 = 1 when the firmware has a GOP screen that
+// fbcon_capture would take, else 0. Leaves nothing captured.
+fbcon_gop_present:
+    enter
+    bl fbcon_capture
+    address x2, fbcon_state
+    ldr x0, [x2, #FS_BASE]
+    str xzr, [x2, #FS_BASE]
+    cmp x0, #0
+    cset x0, ne
+    leave
+
 // Before ExitBootServices: record the first GOP framebuffer we can draw on.
 fbcon_capture:
     enter
