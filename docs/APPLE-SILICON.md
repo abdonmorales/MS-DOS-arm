@@ -78,8 +78,8 @@ and U-Boot starts `\EFI\BOOT\BOOTAA64.EFI` from the EFI system partition.
 1. In macOS, run the Asahi installer (`curl https://alx.sh | sh`) and pick
    **UEFI environment only (m1n1 + U-Boot + ESP)**. This adds a small
    partition set and does not touch macOS.
-2. Build the ROM build with `make rom-generic GENERIC_NATIVE=0` (or take
-   `ARMDOS.EFI` from a release) and copy it to the new EFI system partition
+2. Build the ROM build with `make rom-generic` (or take `ARMDOS.EFI` from
+   a release; on a Mac with a screen it stays in firmware mode by itself) and copy it to the new EFI system partition
    as `EFI/BOOT/BOOTAA64.EFI`, leaving its other files alone (mount it from macOS with
    `diskutil list` / `sudo diskutil mount diskXsY`).
 3. Choose the new volume as the startup disk (hold the power button at
@@ -98,7 +98,8 @@ Remove it again with Asahi's instructions for deleting a UEFI-only install
 
 The kernel knows Apple's S5L serial UART, so a Mac with a debug serial
 connection (through m1n1's USB-C debug mode) and no screen can run the ROM
-build natively. A Mac with a screen stays in firmware mode on purpose,
+build natively. A machine with this UART and a screen (any Mac, or an Exynos board) stays
+in firmware mode on purpose,
 because nothing else is driven natively yet:
 
 - **Interrupts:** Apple's AIC interrupt controller (no GIC); the timer

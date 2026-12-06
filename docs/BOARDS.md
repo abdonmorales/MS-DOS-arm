@@ -20,11 +20,11 @@ firmware can start an EFI application. There are three levels of support:
 | UART | Device tree `compatible` | ACPI SPCR interface | Typical boards |
 | --- | --- | --- | --- |
 | ARM PL011 / SBSA | `arm,pl011`, `arm,sbsa-uart` | 03h, 0Dh, 0Eh | QEMU `virt`, Pi 4/5, ARM servers and cloud VMs, Juno |
-| 16550 / 8250 / DesignWare | `ns16550a`, `ns16550`, `ns16450`, `snps,dw-apb-uart`, `mediatek,mt6577-uart` (with `reg-shift` 0 or 2 and `reg-io-width` 1 or 4) | 00h, 12h | Rockchip RK3588/RK3399/RK3566, Allwinner H5/H6/H616/A64, MediaTek, some servers |
+| 16550 / 8250 / DesignWare | `ns16550a`, `ns16550`, `ns16450`, `snps,dw-apb-uart`, `mediatek,mt6577-uart` (`reg-shift` 0 with `reg-io-width` 1, or `reg-shift` 2 with width 1 or 4) | 00h, 12h | Rockchip RK3588/RK3399/RK3566, Allwinner H5/H6/H616/A64, MediaTek, some servers |
 | BCM2835 mini UART | `brcm,bcm2835-aux-uart` | 10h | Pi 3, Pi Zero 2 W |
 | NXP i.MX UART | `fsl,imx8mq-uart`, `fsl,imx8mm-uart`, `fsl,imx8mn-uart`, `fsl,imx8mp-uart`, `fsl,imx6q-uart`, `fsl,imx21-uart` | none | i.MX 8M Quad/Mini/Nano/Plus |
 | NXP LPUART (32-bit) | `fsl,imx8qxp-lpuart`, `fsl,imx8ulp-lpuart`, `fsl,imx7ulp-lpuart`, `fsl,imx93-lpuart` | none | i.MX 8QXP/8QM, 8ULP, 93 |
-| Samsung / Apple S5L | `apple,s5l-uart`, `samsung,exynos4210-uart` | none | Apple M1/M2 (debug UART), Exynos |
+| Samsung / Apple S5L | `apple,s5l-uart`, `samsung,exynos4210-uart` | none | Apple M1/M2 (debug UART), Exynos. With a GOP screen these stay in firmware mode (no native keyboard yet) |
 | Amlogic Meson | `amlogic,meson-gx-uart`, `amlogic,meson-ao-uart` | none | Odroid C2/C4/N2, Khadas VIM, Libre Computer boards |
 
 Only a PL011 found through ACPI gets interrupt-driven input (with the GIC
@@ -45,7 +45,7 @@ has been verified on real hardware yet; reports are welcome.
 | Raspberry Pi 3B / 3B+ / CM3 | [pftf RPi3](https://github.com/pftf/RPi3) (`make pi-image`, `make rom-pi`) | Firmware mode; native (UART + SD) with `\NATIVE.ON` | QEMU `raspi3b` (drivers only) |
 | Raspberry Pi Zero 2 W | the same Pi 3 image (the pftf zip carries its device tree) | Same as the Pi 3: mini UART on GPIO 14/15 | No |
 | Raspberry Pi 4B / 400 / CM4 | [pftf RPi4](https://github.com/pftf/RPi4) (`make rom-pi`) | Firmware mode; native SD (EMMC2) and USB with `\NATIVE.ON` | QEMU `raspi4b` (SD only, QEMU 9+) |
-| Raspberry Pi 5 | [rpi5-uefi](https://github.com/worproject/rpi5-uefi) v0.3 (`make rom-pi` builds `armdos-rom-pi5.img`) | Firmware mode (HDMI, USB keyboard); native ROM mode on the PL011 of the dedicated debug-UART connector with `PI_NATIVE=1` | Image contents only |
+| Raspberry Pi 5 | [rpi5-uefi](https://github.com/worproject/rpi5-uefi) v0.3 (`make rom-pi` builds `armdos-rom-pi5.img`) | Firmware mode (HDMI, USB keyboard); native ROM mode on the PL011 of the dedicated debug-UART connector with `PI_NATIVE=1` (not verified: needs the firmware to describe that UART) | Image contents only |
 | Rockchip RK3588 (Orange Pi 5, Rock 5B, ...) | [edk2-rk3588](https://github.com/edk2-porting/edk2-rk3588) UEFI, or U-Boot | Firmware mode; native ROM mode on the 16550 debug UART (ACPI SPCR or DT) | No |
 | Rockchip RK3399 / RK3566 / RK3568 | U-Boot (EFI) | Firmware mode; native ROM mode on the DesignWare UART | No |
 | Allwinner H5/H6/H616/A64 | U-Boot (EFI) | Firmware mode; native ROM mode on the DesignWare UART | No |

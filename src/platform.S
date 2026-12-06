@@ -593,7 +593,8 @@ plat_rom_native:
     stv x0, plat_uart, x2
     stv x1, plat_uart_type, x2
 10:
-    // Apple silicon (S5L UART, from m1n1/U-Boot's device tree): native mode
+    // Apple silicon or Exynos (S5L UART, e.g. from m1n1/U-Boot's device
+    // tree): native mode
     // has no keyboard there (USB sits behind the DART IOMMU) and the UART
     // needs a debug cable, so a machine with a screen keeps the firmware
     // console. Headless boards with this UART (serial only) still go native.

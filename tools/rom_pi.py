@@ -119,7 +119,9 @@ def readme(model):
             'B: is a RAM disk. DOS never writes this card.\r\n'
             'The card, a USB stick with the same files, or a network boot\r\n'
             'server offering BOOTAA64.EFI all start the same system.\r\n'
-            'This build has not been booted on a physical Raspberry Pi yet.\r\n').encode()
+            'This build has not been booted on a physical Raspberry Pi yet.\r\n'
+            + ('Pi 5 boards with a D0 stepping may need a newer EEPROM\r\n'
+               'bootloader for this UEFI firmware.\r\n' if model == '5' else '')).encode()
 
 
 def main():
