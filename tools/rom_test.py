@@ -150,7 +150,11 @@ def run(args, label, qemu_args, platform, before=None):
 def pi_image_checks(build, pi_efi):
     env = dict(os.environ, MTOOLS_SKIP_CHECK='1')
     efi = pi_efi.read_bytes()
-    for model, start_file in (('3', 'start.elf'), ('4', 'start4.elf')):
+    # The Pi 5 has no start*.elf (its EEPROM loads RPI_EFI.fd as an armstub)
+    # and no Broadcom blobs, so no Broadcom licence either.
+    for model, extra in (('3', ('start.elf', 'broadcom.txt')),
+                         ('4', ('start4.elf', 'broadcom.txt')),
+                         ('5', ('bcm2712-rpi-5-b.dtb', 'tf-a.txt'))):
         image = build / 'rom-pi' / f'armdos-rom-pi{model}.img'
         with image.open('rb') as f:
             mbr = f.read(512)
@@ -160,8 +164,8 @@ def pi_image_checks(build, pi_efi):
         disk = f'{image}@@{start * 512}'
         listing = subprocess.run(['mdir', '-b', '-/', '-i', disk, '::'], env=env, check=True,
                                  capture_output=True, text=True).stdout.lower()
-        for name in ('config.txt', 'rpi_efi.fd', start_file, 'efi/boot/bootaa64.efi',
-                     'license.txt', 'broadcom.txt'):
+        for name in ('config.txt', 'rpi_efi.fd', 'efi/boot/bootaa64.efi', 'license.txt',
+                     *extra):
             if '::/' + name not in listing:
                 raise RuntimeError(f'{image}: {name} missing')
         for name in ('basic.exe', 'command', 'autoexec.bat', 'config.sys'):
@@ -178,7 +182,7 @@ def pi_image_checks(build, pi_efi):
                                   text=True)
             if fsck.returncode:
                 raise RuntimeError(f'{image}: fsck.fat:\n{fsck.stdout}{fsck.stderr}')
-    print('PASS: Pi 3 and Pi 4 ROM images: firmware, FAT LBA partition, fsck clean, '
+    print('PASS: Pi 3, Pi 4 and Pi 5 ROM images: firmware, FAT LBA partition, fsck clean, '
           'ROM build only')
 
 

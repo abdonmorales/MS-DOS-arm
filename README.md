@@ -35,6 +35,12 @@ What to expect:
   `ARMDOS.EFI`, carries a read-only drive A: and boots from an SD card, a USB
   stick, the network or SPI/NOR flash through U-Boot, with no disk at all
   (see [ROM builds](#rom-builds-raspberry-pi-and-embedded-boards)).
+- **Many boards, and Apple Silicon.** Any AArch64 machine whose firmware
+  starts EFI applications runs ARM DOS (Pi 3/4/5 and Zero 2 W, Rockchip,
+  Allwinner, NXP i.MX, Amlogic, ARM servers, cloud VMs); see
+  [docs/BOARDS.md](docs/BOARDS.md). Apple Silicon Macs run it in QEMU/HVF,
+  UTM, VMware Fusion or Parallels, or on the bare metal through Asahi's
+  m1n1 + U-Boot; see [docs/APPLE-SILICON.md](docs/APPLE-SILICON.md).
 - **A real Raspberry Pi 3 has not been booted yet.** Its native drivers pass
   their tests on QEMU's `raspi3b` model; only a physical board can confirm
   them (see [PORT_STATUS.md](PORT_STATUS.md), milestone 8).
@@ -153,7 +159,7 @@ make smoke CROSS_COMPILE=aarch64-elf- FIRMWARE=$(brew --prefix)/share/qemu/edk2-
 | `make iso` | `build/armdos.iso`, the live ISO with the release file set |
 | `make pi-image` | `build/msdos-arm64-pi3.img`, a 128 MiB Raspberry Pi 3 SD-card image (downloads the pinned [Pi 3 UEFI firmware](https://github.com/pftf/RPi3/releases/tag/v1.53.1)) |
 | `make rom-generic` | `build/rom-generic/`: `ARMDOS.EFI` (kernel with a built-in read-only A:), `armdos-rom.itb` (FIT image for U-Boot) and `armdos-rom-flash.bin` (64 MiB NOR flash image); needs `mkimage` from u-boot-tools |
-| `make rom-pi` | `build/rom-pi/`: `armdos-rom-pi3.img` and `armdos-rom-pi4.img`, 64 MiB Pi 3 and Pi 4 boot images with the ROM build (downloads the pinned Pi 3 and [Pi 4 UEFI firmware](https://github.com/pftf/RPi4/releases/tag/v1.42)) |
+| `make rom-pi` | `build/rom-pi/`: `armdos-rom-pi3.img`, `armdos-rom-pi4.img` and `armdos-rom-pi5.img`, 64 MiB Pi 3, Pi 4 and Pi 5 boot images with the ROM build (downloads the pinned Pi 3, [Pi 4](https://github.com/pftf/RPi4/releases/tag/v1.42) and [Pi 5](https://github.com/worproject/rpi5-uefi/releases/tag/v0.3) UEFI firmware) |
 | `make clean` | Removes `build/` |
 
 `CROSS_COMPILE` selects the binutils prefix (default `aarch64-linux-gnu-`).
@@ -377,8 +383,9 @@ firmware can load an EFI application:
 only a console UART, so a ROM build can run natively on boards ARM DOS has
 no disk driver for. It finds the UART through ACPI SPCR or, on device-tree
 firmware such as U-Boot, through `/chosen` `stdout-path` (PL011, SBSA UART,
-16550/8250 including DesignWare, and the BCM2835 mini UART; bus `ranges` are
-followed). Native mode is opt-in: it is used only when the ROM disk holds
+16550/8250 including DesignWare and MediaTek, the BCM2835 mini UART, NXP
+i.MX UART and LPUART, Samsung/Apple S5L and Amlogic Meson; bus `ranges` are
+followed; the full list is in [docs/BOARDS.md](docs/BOARDS.md)). Native mode is opt-in: it is used only when the ROM disk holds
 `\NATIVE.ON`, and then the console is the serial UART only (HDMI and USB
 keyboards stop once the firmware is left). Without it, or with a UART the
 kernel does not know, the build stays in UEFI firmware mode and uses the
@@ -388,16 +395,19 @@ ROM disk by default and `make rom-pi` does not:
 | Target | Boards | `NATIVE.ON` by default |
 | --- | --- | --- |
 | `make rom-generic` | Any ARM64 board with UEFI firmware: EDK2, or U-Boot with its UEFI support (on by default for ARM64 boards) | Yes (`GENERIC_NATIVE=0` to turn off): embedded boards usually have a serial console |
-| `make rom-pi` | Raspberry Pi 3B/3B+ and Pi 4B/400/CM4, with the pinned [pftf](https://github.com/pftf) UEFI firmware | No (`PI_NATIVE=1` to turn on): the Pi is usually used with HDMI and a USB keyboard |
+| `make rom-pi` | Raspberry Pi 3B/3B+/Zero 2 W/CM3 and Pi 4B/400/CM4, with the pinned [pftf](https://github.com/pftf) UEFI firmware, and Pi 5 with [rpi5-uefi](https://github.com/worproject/rpi5-uefi) v0.3 | No (`PI_NATIVE=1` to turn on): the Pi is usually used with HDMI and a USB keyboard |
 
-Write `armdos-rom-pi3.img` or `armdos-rom-pi4.img` to an SD card or USB stick
+Write `armdos-rom-pi3.img` (also for the Pi Zero 2 W), `armdos-rom-pi4.img`
+or `armdos-rom-pi5.img` to an SD card or USB stick
 (at least 64 MiB) with Raspberry Pi Imager's custom-image option. (A Pi 3B,
 unlike the 3B+ and the Pi 4, boots from USB only after its USB boot bit has
 been set once from Raspberry Pi OS.) The Pi's
 real boot ROM is inside the chip and cannot be replaced, and on the Pi 4 the
 EEPROM holds only the Pi's own bootloader, so a card that DOS never writes
-is the closest the Pi comes to a ROM OS. The Pi 5 has no supported UEFI
-firmware yet. Microcontrollers (Cortex-M) cannot run ARM DOS, which needs a
+is the closest the Pi comes to a ROM OS. The Pi 5's UEFI firmware
+(rpi5-uefi) is archived by its authors and was tested on BCM2712 C1 boards;
+newer D0 boards may need a newer EEPROM bootloader first. Its native console
+is the PL011 on the Pi 5's 3-pin debug-UART connector. Microcontrollers (Cortex-M) cannot run ARM DOS, which needs a
 64-bit Cortex-A core.
 
 The ROM disk's files are the release file set of the live ISO

@@ -195,7 +195,7 @@ MKIMAGE ?= mkimage
 ROM_GENERIC := $(BUILD)/rom-generic
 ROM_PI := $(BUILD)/rom-pi
 rom-generic: $(ROM_GENERIC)/ARMDOS.EFI $(ROM_GENERIC)/armdos-rom.itb $(ROM_GENERIC)/armdos-rom-flash.bin
-rom-pi: $(ROM_PI)/armdos-rom-pi3.img $(ROM_PI)/armdos-rom-pi4.img
+rom-pi: $(ROM_PI)/armdos-rom-pi3.img $(ROM_PI)/armdos-rom-pi4.img $(ROM_PI)/armdos-rom-pi5.img
 
 # native.cfg holds the NATIVE setting a ROM build was made with; it is
 # rewritten (and the ROM disk rebuilt) only when the setting changes.
