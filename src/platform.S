@@ -44,6 +44,8 @@ plat_putc_uart:
     str w0, [x1]
     ret
 8:
+    cmp x2, #4
+    b.hs 9f
     cmp x2, #2                  // byte registers: LSR at 5 or 5 * 4
     mov x3, #5
     mov x4, #0x14
@@ -52,6 +54,37 @@ plat_putc_uart:
     ldrb w2, [x1, x3]
     tbz w2, #5, 81b
     strb w0, [x1]
+    ret
+9:
+    // Types 4-7: 32-bit registers, polled for transmit space.
+    and w0, w0, #0xff
+    cmp x2, #5
+    b.lo 91f
+    b.eq 92f
+    cmp x2, #6
+    b.eq 93f
+    cmp x2, #7
+    b.ne 99f
+97:
+    ldr w2, [x1, #0x0c]         // Amlogic UART_STATUS: bit 21 TX FIFO full
+    tbnz w2, #21, 97b
+    str w0, [x1]                // UART_WFIFO
+99:
+    ret
+91:
+    ldr w2, [x1, #0xb4]         // i.MX UTS: bit 4 TXFULL
+    tbnz w2, #4, 91b
+    str w0, [x1, #0x40]         // URTX
+    ret
+92:
+    ldr w2, [x1, #0x14]         // LPUART STAT: bit 23 TDRE
+    tbz w2, #23, 92b
+    str w0, [x1, #0x1c]         // DATA
+    ret
+93:
+    ldr w2, [x1, #0x10]         // Samsung/Apple UTRSTAT: bit 2 transmitter empty
+    tbz w2, #2, 93b
+    str w0, [x1, #0x20]         // UTXH
     ret
 2:
     // The UEFI console shows ESC as '?', so ANSI sequences (from ANSI.SYS)
@@ -218,6 +251,8 @@ plat_poll_key:
     tbz w2, #0, 1f
     b 6f
 7:
+    cmp x2, #4
+    b.hs 9f
     cmp x2, #2                  // byte registers: LSR at 5 or 5 * 4
     mov x3, #5
     mov x4, #0x14
@@ -225,6 +260,40 @@ plat_poll_key:
     ldrb w2, [x1, x3]
     tbz w2, #0, 1f
     ldrb w0, [x1]
+    b 66f
+9:
+    // Types 4-7: 32-bit registers.
+    cmp x2, #5
+    b.lo 91f
+    b.eq 92f
+    cmp x2, #6
+    b.eq 93f
+    cmp x2, #7
+    b.ne 1f
+    ldr w2, [x1, #0x0c]         // Amlogic UART_STATUS: bit 20 RX FIFO empty
+    tbnz w2, #20, 1f
+    ldr w0, [x1, #4]            // UART_RFIFO
+    and w0, w0, #0xff
+    b 66f
+91:
+    ldr w2, [x1, #0x98]         // i.MX USR2: bit 0 RDR
+    tbz w2, #0, 1f
+    ldr w0, [x1]                // URXD: data in the low 8 bits
+    and w0, w0, #0xff
+    b 66f
+92:
+    // LPUART STAT bit 21 RDRF (cleared by reading DATA). An overrun (OR,
+    // bit 19) also stops reception until written back; not handled here.
+    ldr w2, [x1, #0x14]
+    tbz w2, #21, 1f
+    ldr w0, [x1, #0x1c]
+    and w0, w0, #0xff
+    b 66f
+93:
+    ldr w2, [x1, #0x10]         // Samsung/Apple UTRSTAT: bit 0 receive data ready
+    tbz w2, #0, 1f
+    ldr w0, [x1, #0x24]         // URXH
+    and w0, w0, #0xff
     b 66f
 5:
     ldr w2, [x1, #0x18]
@@ -826,6 +895,11 @@ plat_find_acpi:
     b.eq 31f
     cmp w2, #0x0e
     b.eq 31f
+    cmp w2, #0x0d               // ARM SBSA, 32-bit accesses only: as the PL011 path
+    b.eq 31f
+    cbz w2, 33f                 // 16550 (0) or 16550 with a GAS (12h)
+    cmp w2, #0x12
+    b.eq 33f
     cmp w2, #0x10
     b.ne 6f
     add x0, x26, #44
@@ -842,6 +916,30 @@ plat_find_acpi:
     add x0, x26, #44
     bl plat_ld64
     stv x0, plat_uart, x2
+    b 6f
+33:
+    // 16550: the GAS access size says the register width (3 dword: 32-bit
+    // registers 4 apart, type 1; 1 byte: bit width 8 means stride 1, type 2;
+    // bit width 32 means stride 4, type 3). Anything else is refused.
+    ldrb w3, [x26, #43]
+    ldrb w5, [x26, #41]
+    mov x4, #1
+    cmp w3, #3
+    b.eq 34f
+    cmp w3, #1
+    b.ne 6f
+    mov x4, #2
+    cmp w5, #8
+    b.eq 34f
+    mov x4, #3
+    cmp w5, #32
+    b.ne 6f
+34:
+    mov x27, x4
+    add x0, x26, #44
+    bl plat_ld64
+    stv x0, plat_uart, x2
+    stv x27, plat_uart_type, x3
     b 6f
 4:
     mov w3, #0x434d             // "MCFG"
@@ -1549,7 +1647,8 @@ plat_print_hex:
 // x0 = flattened device tree. Returns x0 = console UART base address (0
 // when none is usable) and x1 = plat_uart_type: 0 PL011, 1 16550 with
 // 32-bit registers 4 bytes apart (as the BCM2835 mini UART), 2 16550 with
-// byte registers 1 byte apart, 3 16550 with byte registers 4 bytes apart.
+// byte registers 1 byte apart, 3 16550 with byte registers 4 bytes apart,
+// 4 i.MX UART, 5 NXP LPUART (32-bit), 6 Samsung/Apple S5L, 7 Amlogic Meson.
 .global plat_fdt_console
 plat_fdt_console:
     enter
@@ -1675,6 +1774,9 @@ plat_fdt_console:
     mov x2, #1                  // mini UART: 32-bit registers 4 bytes apart
     cmp x26, #3
     b.eq 5f
+    mov x2, x26                 // kinds 4-7 are the UART types themselves
+    cmp x26, #4
+    b.hs 5f
     // 16550: reg-shift (default 0) and reg-io-width (default 1).
     mov x0, x20
     address x1, fdt_shift_name
@@ -2114,7 +2216,7 @@ plat_native_message: .asciz "Platform: native AArch64 kernel (firmware exited; P
 plat_pi_message: .asciz "Platform: native AArch64 kernel (firmware exited; Raspberry Pi UART console, SD card)\r\n"
 plat_pi_marker: .asciz "A:\\NATIVE.ON"
 dbg_msg_uart: .asciz "console UART (ACPI SPCR or device tree) base="
-dbg_msg_uart_type: .asciz "  UART type (0 PL011, 1 mini UART/16550 32-bit, 2-3 16550 8-bit)="
+dbg_msg_uart_type: .asciz "  UART type (0 PL011, 1 mini UART/16550 32-bit, 2-3 16550 8-bit, 4-7 i.MX/LPUART/S5L/Meson)="
 dbg_msg_ecam: .asciz "  PCI ECAM (0: none, Raspberry Pi path)="
 dbg_msg_pi_native: .asciz "Pi: \\NATIVE.ON found, going native"
 dbg_msg_pi4_probe: .asciz "Pi 4: EMMC2 probe failed, staying on UEFI"
@@ -2149,7 +2251,7 @@ fdt_acells_name: .asciz "#address-cells"
 fdt_scells_name: .asciz "#size-cells"
 fdt_ranges_name: .asciz "ranges"
 // compatible strings: a kind byte (1 PL011, 2 16550 family, 3 BCM2835 mini
-// UART) then the NUL-terminated name; a 0 kind ends the table.
+// UART, 4-7 the NXP/Samsung/Amlogic types of plat_uart_type) then the NUL-terminated name; a 0 kind ends the table.
 fdt_uart_table:
     .byte 1
     .asciz "arm,pl011"
@@ -2165,6 +2267,37 @@ fdt_uart_table:
     .asciz "ns16450"
     .byte 2
     .asciz "snps,dw-apb-uart"
+    .byte 2
+    .asciz "mediatek,mt6577-uart"
+    // Kinds 4-7 are the plat_uart_type values.
+    .byte 4
+    .asciz "fsl,imx8mq-uart"
+    .byte 4
+    .asciz "fsl,imx8mm-uart"
+    .byte 4
+    .asciz "fsl,imx8mn-uart"
+    .byte 4
+    .asciz "fsl,imx8mp-uart"
+    .byte 4
+    .asciz "fsl,imx6q-uart"
+    .byte 4
+    .asciz "fsl,imx21-uart"
+    .byte 5
+    .asciz "fsl,imx8qxp-lpuart"
+    .byte 5
+    .asciz "fsl,imx8ulp-lpuart"
+    .byte 5
+    .asciz "fsl,imx7ulp-lpuart"
+    .byte 5
+    .asciz "fsl,imx93-lpuart"
+    .byte 6
+    .asciz "apple,s5l-uart"
+    .byte 6
+    .asciz "samsung,exynos4210-uart"
+    .byte 7
+    .asciz "amlogic,meson-gx-uart"
+    .byte 7
+    .asciz "amlogic,meson-ao-uart"
     .byte 0
 plat_firmware_message: .asciz "Platform: UEFI firmware services (no native drivers for this board)\r\n"
 
@@ -2178,7 +2311,7 @@ fw_esc_state: .skip 48          // state, parameter count, 4 parameters
 platform_native: .skip 8
 plat_qemu_virt: .skip 8           // ACPI OEM ID is QEMU's
 plat_uart: .skip 8
-plat_uart_type: .skip 8           // 0 PL011, 1 16550/mini UART (32-bit, stride 4), 2 16550 (8-bit, stride 1), 3 16550 (8-bit, stride 4)
+plat_uart_type: .skip 8           // 0 PL011, 1 16550/mini UART (32-bit, stride 4), 2 16550 (8-bit, stride 1), 3 16550 (8-bit, stride 4), 4 i.MX, 5 LPUART, 6 Samsung/Apple S5L, 7 Amlogic
 plat_disk_kind: .skip 8           // 0 virtio-blk, 1 Pi SD card, 2 none (ROM disk)
 fdt_end: .skip 8
 fdt_struct: .skip 8

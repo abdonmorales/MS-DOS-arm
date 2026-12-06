@@ -215,7 +215,7 @@ ARMDOS: EL=0000000000000002                    (QEMU virt: 1; the Pi 3 firmware:
 ARMDOS: FAT mount ok (native FAT driver)
 ARMDOS: debug output on (\DEBUG.ON)
 ARMDOS: console UART (ACPI SPCR or device tree) base=000000003f215040
-ARMDOS:   UART type (0 PL011, 1 mini UART/16550 32-bit, 2-3 16550 8-bit)=0000000000000001
+ARMDOS:   UART type (0 PL011, 1 mini UART/16550 32-bit, 2-3 16550 8-bit, 4-7 i.MX/LPUART/S5L/Meson)=0000000000000001
 ARMDOS:   PCI ECAM (0: none, Raspberry Pi path)=0000000000000000
 ARMDOS: Pi: no \NATIVE.ON, staying on UEFI
 ARMDOS: firmware mode (UEFI console and disk services)

@@ -8,7 +8,8 @@
 // Every routine takes x0 = UART base, x1 = type, as plat_uart_type: 0 PL011
 // / SBSA; 1 BCM2835 mini UART at AUX+40h or a 16550 with 32-bit registers
 // at stride 4; 2 16550 with byte registers at stride 1; 3 byte registers
-// at stride 4.
+// at stride 4; 4 i.MX UART; 5 NXP LPUART; 6 Samsung/Apple S5L; 7 Amlogic
+// Meson (all 32-bit registers, transmit only here).
 
 .section .text
 
@@ -80,6 +81,8 @@ dbg_uart_byte:
     strb w3, [x0]
     ret
 7:
+    cmp x1, #4
+    b.hs 8f
     ldrb w4, [x0, #0x14]
     tbnz w4, #5, 71f
     subs x7, x7, #1
@@ -87,4 +90,49 @@ dbg_uart_byte:
     ret
 71:
     strb w3, [x0]
+    ret
+8:
+    cmp x1, #5
+    b.lo 81f
+    b.eq 82f
+    cmp x1, #6
+    b.eq 83f
+    cmp x1, #7
+    b.ne 89f                    // unknown type: drop the byte
+84:
+    ldr w4, [x0, #0x0c]         // Amlogic UART_STATUS: bit 21 TX FIFO full
+    tbz w4, #21, 841f
+    subs x7, x7, #1
+    b.ne 84b
+89:
+    ret
+841:
+    str w3, [x0]                // UART_WFIFO
+    ret
+81:
+    ldr w4, [x0, #0xb4]         // i.MX UTS: bit 4 TXFULL
+    tbz w4, #4, 811f
+    subs x7, x7, #1
+    b.ne 81b
+    ret
+811:
+    str w3, [x0, #0x40]         // URTX
+    ret
+82:
+    ldr w4, [x0, #0x14]         // LPUART STAT: bit 23 TDRE
+    tbnz w4, #23, 821f
+    subs x7, x7, #1
+    b.ne 82b
+    ret
+821:
+    str w3, [x0, #0x1c]         // DATA
+    ret
+83:
+    ldr w4, [x0, #0x10]         // Samsung/Apple UTRSTAT: bit 2 transmitter empty
+    tbnz w4, #2, 831f
+    subs x7, x7, #1
+    b.ne 83b
+    ret
+831:
+    str w3, [x0, #0x20]         // UTXH
     ret
