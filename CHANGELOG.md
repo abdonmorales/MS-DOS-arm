@@ -6,6 +6,11 @@ All notable changes to ARM DOS are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.2.0-preview] - 2026-12-06
+
+A preview release: everything new here is tested in QEMU and unit tests
+only. Nothing has been verified on a physical board or Mac yet.
+
 ### Added
 
 - More boards: native console UARTs for NXP i.MX and LPUART, Samsung/Apple
@@ -141,5 +146,6 @@ The first ARM DOS release: MS-DOS 4.0 re-implemented in AArch64 assembly.
   only the MS-DOS 4.0 country tables (`data/country/`) remain. The sources
   stay available in Microsoft's upstream repository.
 
-[Unreleased]: https://github.com/abdonmorales/MS-DOS-arm/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/abdonmorales/MS-DOS-arm/compare/v0.2.0-preview...HEAD
+[0.2.0-preview]: https://github.com/abdonmorales/MS-DOS-arm/releases/tag/v0.2.0-preview
 [0.1.0]: https://github.com/abdonmorales/MS-DOS-arm/releases/tag/v0.1.0
