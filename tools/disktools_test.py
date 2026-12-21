@@ -454,6 +454,209 @@ def undelete_boot(args, directory, mode):
 
 
 # ---------------------------------------------------------------------------
+# SCANDISK
+
+DAMAGE_FILES = ('ALPHA.DAT', 'BRAVO.DAT', 'CHARLIE.DAT', 'DELTA.DAT', 'ECHO.DAT')
+
+
+def scandisk_volume(directory, name, bits):
+    cb = CLUSTER_SECTORS[bits] * 512
+    files = [(n, pattern(20 + i, cb * 5 - 100)) for i, n in enumerate(DAMAGE_FILES)]
+    files += [('Some long file name.text', pattern(30, 3000)), ('SUB/INNER.DAT', pattern(31, 2000)),
+              ('SUB/DEEP/LEAF.DAT', pattern(32, 700))]
+    return Volume(directory, name, bits, files, ['SUB', 'SUB/DEEP']), dict(files)
+
+
+def chain_data(fat, clusters):
+    return b''.join(fat.cluster(c) for c in clusters)
+
+
+def damage(volume, files):
+    """Damages a volume in many ways. Returns what a full repair must give:
+    {path: contents} plus the contents of the FILEnnnn.CHK files."""
+    fat = volume.fat()
+    cb = fat.cb
+    chain = {n: fat.chain(fat.find(n)['cluster']) for n in DAMAGE_FILES}
+    content = {n: chain_data(fat, chain[n]) for n in DAMAGE_FILES}
+    want = dict(files)
+    # Cross link: BRAVO's third cluster onwards is ALPHA's.
+    fat.set(chain['BRAVO.DAT'][1], chain['ALPHA.DAT'][2])
+    want['BRAVO.DAT'] = (content['BRAVO.DAT'][:2 * cb] + content['ALPHA.DAT'][2 * cb:])[:cb * 5 - 100]
+    # ...which orphans the rest of BRAVO.
+    saved = [content['BRAVO.DAT'][2 * cb:]]
+    # Size mismatch: the entry claims more than the chain holds.
+    item = fat.find('CHARLIE.DAT')
+    struct.pack_into('<I', fat.data, item['slot'] + 28, cb * 9)
+    want['CHARLIE.DAT'] = content['CHARLIE.DAT']
+    # Bad chain: DELTA's second cluster links to a free cluster.
+    hole = fat.free_clusters()[-1]
+    fat.set(chain['DELTA.DAT'][1], hole)
+    want['DELTA.DAT'] = content['DELTA.DAT'][:2 * cb]
+    saved.append(content['DELTA.DAT'][2 * cb:])
+    # A loop: ECHO's last cluster points back to its first.
+    fat.set(chain['ECHO.DAT'][-1], chain['ECHO.DAT'][0])
+    # A lost chain with no entry at all.
+    lost = fat.free_clusters()[10:13]
+    data = pattern(40, len(lost) * cb)
+    for i, c in enumerate(lost):
+        o = fat.cluster_offset(c)
+        fat.data[o:o + cb] = data[i * cb:(i + 1) * cb]
+        fat.set(c, lost[i + 1] if i + 1 < len(lost) else fat.eoc)
+    saved.append(data)
+    # Wrong "..", and a wrong media byte.
+    deep = fat.find('SUB/DEEP')
+    dotdot = fat.dir_slots(deep['cluster'])[1]
+    struct.pack_into('<H', fat.data, dotdot + 26, 0)
+    for copy in range(fat.nfats):
+        fat.data[fat.fat_offset(copy)] = 0xf0
+    # An orphaned long name slot in SUB.
+    sub = fat.find('SUB')
+    slot = next(s for s in fat.dir_slots(sub['cluster']) if fat.data[s] == 0)
+    orphan = bytearray(32)
+    orphan[0], orphan[11], orphan[13] = 0x41, 0x0f, 0x99
+    orphan[1:3] = b'x\0'
+    fat.data[slot:slot + 32] = orphan
+    if fat.type == 32:
+        struct.pack_into('<I', fat.data, fat.sector(1) + 488, 0xffffffff)
+    fat.save()
+    return want, saved
+
+
+def verify_repair(volume, want, saved, what):
+    volume.check_clean(what)
+    fat = volume.fat()
+    got = {i['path']: fat.read(i) for i in fat.entries() if not i['attr'] & 0x10}
+    checks = sorted((v for k, v in got.items() if k.endswith('.CHK')), key=digest)
+    check(len(checks) == len(saved), f'{what}: {len(checks)} CHK files, not {len(saved)}')
+    check(checks == sorted(saved, key=digest), f'{what}: the CHK files differ from the lost chains')
+    got = {k: v for k, v in got.items() if not k.endswith('.CHK')}
+    check(got.keys() == want.keys(), f'{what}: files {sorted(got)}')
+    for name, data in want.items():
+        if name == 'CHARLIE.DAT':       # size raised to the whole chain
+            check(got[name] == data and len(got[name]) == 5 * fat.cb, f'{what}: {name}')
+        else:
+            check(got[name] == data, f'{what}: {name} has wrong contents '
+                  f'({len(got[name])} bytes, {len(data)} expected)')
+
+
+def fat_mismatch_volumes(directory):
+    """Copy 2 damaged (copy 1 must win) and copy 1 wiped (copy 2 must win)."""
+    out = []
+    for name, bits, victim in (('copy2bad', 16, 1), ('copy1bad', 16, 0), ('copy1b12', 12, 0)):
+        volume = Volume(directory, name, bits, [(f'F{i}.DAT', pattern(50 + i, 9000)) for i in range(6)])
+        fat = volume.fat()
+        want = fat.hashes()
+        o = fat.fat_offset(victim)
+        fat.data[o + 4:o + 200] = bytes(196)
+        fat.save()
+        out.append((volume, want))
+    return out
+
+
+def scandisk(args, directory):
+    sets = [scandisk_volume(directory, f'scan{bits}', bits) for bits in (12, 16, 32)]
+    plans = [damage(volume, files) for volume, files in sets]
+    volumes = [v for v, _ in sets]
+    mismatch = fat_mismatch_volumes(directory)
+    volumes += [v for v, _ in mismatch]
+    before = [v.path.read_bytes() for v in volumes]
+
+    with Session(args, directory, 'scan-checkonly', volumes) as s:
+        s.errorlevel_helper()
+        for letter in 'CDE':
+            s.command(f'scandisk {letter}: /checkonly', 'Cross-linked file', 'lost cluster(s)',
+                      'Damaged cluster chain', 'Allocation error', 'Wrong cluster in a',
+                      'Orphaned long name', 'media descriptor', 'NOT fixed', code=255)
+        for letter in 'FGH':
+            s.command(f'scandisk {letter}: /checkonly', 'copies of the file allocation table differ', code=255)
+    for volume, data in zip(volumes, before):
+        check(volume.path.read_bytes() == data, f'/CHECKONLY wrote to {volume.path.name}')
+
+    with Session(args, directory, 'scan-fix', volumes) as s:
+        s.errorlevel_helper()
+        for letter in 'CDE':
+            s.command(f'scandisk {letter}: /autofix /nosummary', 'fixed them all',
+                      absent=['bytes total'], code=254)
+        s.command('scandisk f: /autofix', 'sounder copy of the FAT is number 1', 'fixed them all', code=254)
+        s.command('scandisk g: /autofix', 'sounder copy of the FAT is number 2', 'fixed them all', code=254)
+        s.command('scandisk h: /autofix', 'sounder copy of the FAT is number 2', code=254)
+        for letter in 'CDEFGH':
+            s.command(f'scandisk {letter}: /checkonly', 'found no problems', 'bytes available on disk', code=0)
+            s.command(f'echo after>{letter}:\\AFTER.TXT')
+            s.command(f'type {letter}:\\AFTER.TXT', 'after')
+        s.command('scandisk c: /surface', 'Checking the surface', '100% complete', 'found no problems', code=0)
+        s.command('scandisk /all /checkonly', 'drive A:', 'drive H:', code=0)
+        s.command('scandisk /bogus', 'Invalid switch', code=1)
+        s.command('scandisk c: /autofix /checkonly', 'Invalid switch', code=1)
+        s.command('scandisk zz', 'Invalid parameter', code=1)
+        s.command('scandisk q:', 'Invalid drive specification', code=2)
+        s.command('scandisk /?', 'SCANDISK [d:', code=0)
+    for (volume, _), (want, saved) in zip(sets, plans):
+        want = dict(want, **{'AFTER.TXT': b'after\r\n'})
+        verify_repair(volume, want, saved, f'SCANDISK {volume.path.name}')
+    for volume, want in mismatch:
+        volume.check_clean('SCANDISK FAT copies')
+        got = volume.fat().hashes()
+        got.pop('AFTER.TXT')
+        check(got == want, f'FAT mismatch {volume.path.name}: {got} != {want}')
+    check_boot_volume(s.image, 'SCANDISK')
+    print('PASS: SCANDISK on FAT12, FAT16 and FAT32 (cross-link, size, bad chain, loop, lost chains, "..", '
+          'orphan slots, media byte, FAT copies): /CHECKONLY wrote nothing, /AUTOFIX repaired, contents '
+          'identical, fsck.fat clean.')
+
+
+def scandisk_questions(args, directory):
+    """Interactive answers, /NOSAVE, open files, write protection, surface."""
+    volume, files = scandisk_volume(directory, 'ask', 16)
+    want, saved = damage(volume, files)
+    nosave, files2 = scandisk_volume(directory, 'nosave', 16)
+    want2, _ = damage(nosave, files2)
+    protected = Volume(directory, 'protect', 12, [('P.DAT', pattern(60, 5000))])
+    surface = Volume(directory, 'surface', 16, [('S.DAT', pattern(61, 9000))])
+    fat = surface.fat()
+    free_bad = fat.free_clusters()[5]
+    used_bad = fat.chain(fat.find('S.DAT')['cluster'])[2]
+    config = Path(directory) / 'blkdebug.conf'
+    text = ''
+    for cluster in (free_bad, used_bad):
+        sector = START + fat.data_start + (cluster - 2) * fat.spc + 1
+        text += f'[inject-error]\nevent = "read_aio"\nerrno = "5"\nsector = "{sector}"\n'
+    config.write_text(text)
+    volumes = [volume, nosave, protected, surface]
+    options = {3: f'file={protected.path},format=raw,if=none,id=d3,readonly=on',
+               4: f'file=blkdebug:{config}:{surface.path},format=raw,if=none,id=d4'}
+    with Session(args, directory, 'scan-ask', volumes, disk_options=options) as s:
+        s.errorlevel_helper()
+        ask = rb'\(F\)ix It, \(D\)on\'t Fix It, or e\(X\)it\? '
+        before = volume.path.read_bytes()
+        s.command('scandisk c:', 'ended before finishing', answers=[(ask, b'x')], code=3)
+        check(volume.path.read_bytes() == before, 'exit at the first question wrote something')
+        s.command('scandisk c: /autofix > c:\\LOG.TXT', code=255)
+        s.command('type c:\\LOG.TXT', 'Files are open on this drive')
+        s.command('del c:\\LOG.TXT')
+        # Classes are asked once each, in the order met.
+        s.command('scandisk c:', 'NOT fixed', answers=[(ask, b'f'), (ask, b'f'), (ask, b'd'), (ask, b'f'),
+                                                     (ask, b'f'), (ask, b'f'), (ask, b'f')], code=255)
+        s.command('scandisk c: /autofix', 'fixed them all', code=254)
+        s.command('scandisk d: /autofix /nosave', 'fixed them all', code=254)
+        s.command('scandisk e: /autofix', 'Write protect error', code=2)
+        s.command('scandisk e: /checkonly', 'found no problems', code=0)
+        s.command('scandisk f: /autofix /surface', f'Cluster {free_bad} cannot be read',
+                  f'Cluster {used_bad} cannot be read', 'S.DAT', 'NOT fixed', code=255)
+    fat = nosave.fat()
+    check(not [i for i in fat.entries() if i['path'].endswith('.CHK')], '/NOSAVE made CHK files')
+    nosave.check_clean('SCANDISK /NOSAVE')
+    for name, data in want2.items():
+        check(fat.read(fat.find(name)) == data, f'/NOSAVE: {name} has wrong contents')
+    volume.check_clean('SCANDISK interactive')
+    fat = surface.fat()
+    check(fat.get(free_bad) == fat.bad, 'the unreadable free cluster is not marked bad')
+    check(digest(fat.read(fat.find('S.DAT'))) == digest(pattern(61, 9000)), 'surface scan changed S.DAT')
+    print('PASS: SCANDISK questions (exit, per class), open files, /NOSAVE, write-protected drive, '
+          '/SURFACE with injected read errors.')
+
+
+# ---------------------------------------------------------------------------
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('image', type=Path)
@@ -468,7 +671,9 @@ def main():
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix='arm64-disktools-') as directory:
         if args.mode == 'native':
-            sessions = [('undelete', lambda: undelete_native(args, directory)),
+            sessions = [('scandisk', lambda: scandisk(args, directory)),
+                        ('scandisk-ask', lambda: scandisk_questions(args, directory)),
+                        ('undelete', lambda: undelete_native(args, directory)),
                         ('undelete-boot', lambda: undelete_boot(args, directory, 'native'))]
         else:
             sessions = [('undelete-boot', lambda: undelete_boot(args, directory, 'firmware'))]

@@ -785,6 +785,38 @@ only files changed since the backup (or deleted), `/N` only files that no
 longer exist. Dates, times and attributes come back; missing directories
 are created.
 
+### SCANDISK
+
+```
+SCANDISK [d: | /ALL] [/AUTOFIX | /CHECKONLY] [/SURFACE] [/NOSAVE] [/NOSUMMARY]
+```
+
+Checks a FAT volume (after MS-DOS 6.2): media descriptor, that the FAT
+copies are identical, the directory structure (damaged chains, loops,
+invalid clusters, `.` and `..`, sizes against chain lengths, cross-linked
+files, orphaned long-name entries, duplicated entries, invalid names), lost
+clusters and, on FAT32, the free-space count. `/SURFACE` also reads every
+data cluster and marks unreadable free ones bad. `/ALL` checks every local
+drive.
+
+Without `/AUTOFIX` or `/CHECKONLY` it asks `(F)ix It, (D)on't Fix It, or
+e(X)it?` once for each kind of problem; the answer covers the later ones of
+that kind. `/AUTOFIX` fixes everything, `/CHECKONLY` writes nothing. Lost
+chains become `\FILEnnnn.CHK` files, or are freed with `/NOSAVE`. A
+cross-linked file gets its own copy of the shared clusters, or is truncated
+when there is no space. When the FAT copies differ, the one the directory
+tree agrees with best is used (the first on a tie).
+
+Exit codes: 0 no problems, 1 bad syntax, 2 cannot check (drive, memory,
+disk error), 3 ended by the user, 254 problems found and all fixed, 255
+problems left.
+
+Limits: nothing is changed while files are open on the drive (including
+output redirected to it). Invalid and duplicate names are reported, not
+repaired, as are unreadable clusters that hold data (no data is moved off
+them). There is no undo disk. Volumes are limited by memory to roughly a
+million clusters.
+
 ### SORT
 
 ```
