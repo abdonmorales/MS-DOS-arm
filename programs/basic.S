@@ -7,8 +7,8 @@
 //
 // Statements: PRINT (?), LET, INPUT, IF..THEN..ELSE, GOTO, GOSUB, RETURN,
 // ON..GOTO/GOSUB, FOR..TO..STEP, NEXT, WHILE, WEND, END, STOP, REM ('),
-// DIM, DATA, READ, RESTORE, RANDOMIZE, CLS, CLEAR, and the commands RUN,
-// LIST, NEW, LOAD, SAVE and SYSTEM. Functions: ABS SGN INT SQR RND LEN ASC
+// DIM, DATA, READ, RESTORE, RANDOMIZE, CLS, CLEAR, BEEP, SOUND, PLAY, and
+// the commands RUN, LIST, NEW, LOAD, SAVE and SYSTEM. Functions: ABS SGN INT SQR RND LEN ASC
 // VAL CHR$ STR$ LEFT$ RIGHT$ MID$ INSTR SPACE$; PRINT also takes TAB( and
 // SPC(. Operators, tightest first: ^ (left to right), unary -, * /, \,
 // MOD, + -, = <> < > <= >=, NOT, AND, OR. Overflow is an error.
@@ -254,6 +254,7 @@ basic_error:
     mov x19, x0
     gld x0, err_sp
     mov sp, x0
+    bl sound_stop               // an error or Break silences BASIC's sound
     gld x0, load_handle
     cbz x0, 1f
     gst xzr, load_handle
@@ -316,6 +317,14 @@ clear_vars:
     gst xzr, ctl_sp
     gst xzr, data_rec
     gst xzr, data_pos
+    mov x9, #4                  // PLAY's defaults: O4 L4 T120 MN MF
+    gst x9, play_octave
+    gst x9, play_len
+    mov x9, #120
+    gst x9, play_tempo
+    mov x9, #7
+    gst x9, play_art
+    gst xzr, play_bg
     ret
 
 // x0 = line number, x1 = its text: replaces, inserts or (empty) deletes.
@@ -2919,6 +2928,7 @@ stmt_on:
 
 stmt_new:
     frame
+    bl sound_stop
     bl clear_program
     gst xzr, cur_line
     address x28, empty_line
@@ -2928,11 +2938,486 @@ stmt_clear:
     b clear_vars
 
 stmt_system:
+    bl sound_stop
     gld x1, break_saved
     mov x0, #1
     dos 0x33
     mov x0, #0
     b exit
+
+// ---------------------------------------------------------------------------
+// Sound: BEEP, SOUND and PLAY, on the kernel's note queue (call E5h). A
+// kernel without the call makes all of them do nothing.
+
+// BEEP, SOUND and PLAY are newer than the programs that may use them as
+// names: "PLAY = 1", "PLAYER = 1" and "SOUNDS(2) = 1" stay assignments.
+// x28 is just past the keyword. Returns x0 = 1 for an assignment. Leaf.
+sound_is_name:
+    mov x9, x28
+    mov x10, #0                 // 1: the name is longer than the keyword
+1:
+    ldrb w11, [x9]
+    sub w12, w11, #'A'
+    cmp w12, #25
+    b.ls 2f
+    sub w12, w11, #'0'
+    cmp w12, #9
+    b.ls 2f
+    cmp w11, #'.'
+    b.ne 3f
+2:
+    add x9, x9, #1
+    mov x10, #1
+    b 1b
+3:
+    cmp w11, #'$'
+    b.ne 4f
+    add x9, x9, #1
+    mov x10, #1
+4:
+    ldrb w11, [x9], #1
+    cmp w11, #' '
+    b.eq 4b
+    mov x0, #1
+    cmp w11, #'='
+    b.eq 5f
+    cmp w11, #'('
+    ccmp x10, #1, #0, eq
+    b.eq 5f
+    mov x0, #0
+5:
+    ret
+
+.macro not_a_name length
+    bl sound_is_name
+    cbz x0, 9876f
+    sub x28, x28, #\length
+    ldp x29, x30, [sp], #16
+    b stmt_let
+9876:
+.endm
+
+stmt_beep:
+    frame
+    not_a_name 4
+    mov x0, #800
+    mov x1, #250
+    bl sound_queue
+    unframe
+
+// SOUND freq, ticks (of 1/18.2 s; 0 stops the sound).
+stmt_sound:
+    frame
+    not_a_name 5
+    stp x19, x20, [sp, #-16]!
+    bl eval_num
+    mov x19, x0
+    mov w9, #','
+    bl expect_char
+    bl eval_num
+    mov x20, x0
+    sub x9, x19, #37
+    mov x10, #32767 - 37
+    cmp x9, x10
+    b.hi illegal_call
+    mov x10, #65535
+    cmp x20, x10
+    b.hi illegal_call
+    cbnz x20, 1f
+    bl sound_stop
+    b 9f
+1:
+    mov x9, #10000              // ticks to ms
+    mul x20, x20, x9
+    mov x9, #182
+    udiv x20, x20, x9
+    cmp x20, #0
+    csinc x20, x20, xzr, ne
+    gld x9, play_bg
+    cbnz x9, 2f
+    bl sound_wait               // foreground: after the previous notes
+2:
+    mov x0, x19
+    mov x1, x20
+    bl sound_queue
+9:
+    ldp x19, x20, [sp], #16
+    unframe
+
+// Inside a wait: Ctrl-C ends it with Break.
+sound_poll:
+    frame
+    dos 0x0b                    // lets the kernel see Ctrl-C
+    gld x9, break_flag
+    cbz x9, 1f
+    gst xzr, break_flag
+    err E_BREAK
+1:
+    unframe
+
+// x0 = frequency (0: a rest), x1 = ms: queued, waiting while the queue is
+// full.
+sound_queue:
+    frame
+    stp x19, x20, [sp, #-16]!
+    mov x19, x0
+    mov x20, x1
+1:
+    mov x0, #1
+    mov x1, x19
+    mov x2, x20
+    dos 0xe5
+    cbnz x1, 2f
+    mov x9, #1
+    gst x9, sound_used
+    b 9f
+2:
+    cmp x0, #170                // full; anything else: no sound here
+    b.ne 9f
+    bl sound_poll
+    b 1b
+9:
+    ldp x19, x20, [sp], #16
+    unframe
+
+// Until every queued note has finished.
+sound_wait:
+    frame
+1:
+    mov x0, #3
+    dos 0xe5
+    cbnz x1, 9f
+    cbz x0, 9f
+    bl sound_poll
+    b 1b
+9:
+    unframe
+
+// Silences and empties the queue, if BASIC has queued anything.
+sound_stop:
+    frame
+    gld x9, sound_used
+    cbz x9, 9f
+    gst xzr, sound_used
+    mov x0, #2
+    dos 0xe5
+9:
+    unframe
+
+// PLAY string$. While parsing, x19 = the next character, x20 = the end.
+stmt_play:
+    frame
+    not_a_name 4
+    bl play_string
+    unframe
+
+play_string:
+    benter
+    bl eval_str
+    mov x19, x0
+    add x20, x0, x2
+1:
+    bl play_peek
+    cbz w0, 8f
+    add x19, x19, #1
+    sub w9, w0, #'A'
+    cmp w9, #6
+    b.ls 2f
+    cmp w0, #'>'
+    b.eq 30f
+    cmp w0, #'<'
+    b.eq 31f
+    cmp w0, #'M'
+    b.eq 4f
+    cmp w0, #'N'
+    b.eq 5f
+    cmp w0, #'P'
+    b.eq 6f
+    mov w21, w0                 // L, O or T: a number must follow
+    bl play_number
+    cbz x1, illegal_call
+    cmp w21, #'L'
+    b.ne 11f
+    sub x9, x0, #1
+    cmp x9, #63
+    b.hi illegal_call
+    gst x0, play_len
+    b 1b
+11:
+    cmp w21, #'O'
+    b.ne 12f
+    cmp x0, #6
+    b.hi illegal_call
+    gst x0, play_octave
+    b 1b
+12:
+    cmp w21, #'T'
+    b.ne illegal_call
+    sub x9, x0, #32
+    cmp x9, #255 - 32
+    b.hi illegal_call
+    gst x0, play_tempo
+    b 1b
+
+2:                              // a note A-G
+    address x10, play_semitones
+    ldrb w21, [x10, w9, uxtw]
+    gld x10, play_octave
+    mov x11, #12
+    madd x21, x10, x11, x21
+    add x21, x21, #1            // its N number
+    bl play_peek
+    cmp w0, #'#'
+    b.eq 21f
+    cmp w0, #'+'
+    b.eq 21f
+    cmp w0, #'-'
+    b.ne 22f
+    sub x21, x21, #2
+21:
+    add x21, x21, #1
+    add x19, x19, #1
+22:
+    sub x9, x21, #1
+    cmp x9, #83
+    b.hi illegal_call
+    bl play_number              // its own length, or L
+    cbnz x1, 23f
+    gld x0, play_len
+23:
+    sub x9, x0, #1
+    cmp x9, #63
+    b.hi illegal_call
+    mov x1, x0
+    mov x0, x21
+    bl play_note
+    b 1b
+
+30:                             // > and <: an octave up or down
+    gld x9, play_octave
+    cmp x9, #6
+    cinc x9, x9, lo
+    gst x9, play_octave
+    b 1b
+31:
+    gld x9, play_octave
+    subs x9, x9, #1
+    csel x9, xzr, x9, lo
+    gst x9, play_octave
+    b 1b
+
+4:                              // MN ML MS MF MB
+    bl play_peek
+    add x19, x19, #1
+    mov x9, #7
+    cmp w0, #'N'
+    b.eq 41f
+    mov x9, #8
+    cmp w0, #'L'
+    b.eq 41f
+    mov x9, #6
+    cmp w0, #'S'
+    b.eq 41f
+    mov x9, #0
+    cmp w0, #'F'
+    b.eq 42f
+    mov x9, #1
+    cmp w0, #'B'
+    b.ne illegal_call
+42:
+    gst x9, play_bg
+    b 1b
+41:
+    gst x9, play_art
+    b 1b
+
+5:                              // N n: a note by number, 0 is a rest
+    bl play_number
+    cbz x1, illegal_call
+    cmp x0, #84
+    b.hi illegal_call
+    gld x1, play_len
+    bl play_note
+    b 1b
+6:                              // P n: a rest of length n
+    bl play_number
+    cbz x1, illegal_call
+    sub x9, x0, #1
+    cmp x9, #63
+    b.hi illegal_call
+    mov x1, x0
+    mov x0, #0
+    bl play_note
+    b 1b
+
+8:
+    gld x9, play_bg
+    cbnz x9, 9f
+    bl sound_wait
+9:
+    bleave
+
+// Returns w0 = the next character of the PLAY string, upper-cased, or 0 at
+// the end; blanks and ';' are skipped. x19 points to it. Leaf.
+play_peek:
+1:
+    mov w0, #0
+    cmp x19, x20
+    b.hs 3f
+    ldrb w0, [x19]
+    cmp w0, #' '
+    b.eq 2f
+    cmp w0, #';'
+    b.eq 2f
+    sub w9, w0, #'a'
+    cmp w9, #25
+    b.hi 4f
+    sub w0, w0, #32
+4:
+    cbnz w0, 3f
+    b illegal_call              // a NUL inside the string
+2:
+    add x19, x19, #1
+    b 1b
+3:
+    ret
+
+// A number, or =variable; . Returns x0 = it and x1 = 1, or x1 = 0 if
+// neither is next.
+play_number:
+    frame
+    bl play_peek
+    cmp w0, #'='
+    b.eq 4f
+    sub w9, w0, #'0'
+    cmp w9, #9
+    mov x1, #0
+    b.hi 9f
+    mov x10, #0
+    mov x11, #10
+    mov x12, #0xffff            // large enough to be out of every range
+1:
+    cmp x19, x20
+    b.hs 2f
+    ldrb w9, [x19]
+    sub w9, w9, #'0'
+    cmp w9, #9
+    b.hi 2f
+    add x19, x19, #1
+    madd x10, x10, x11, x9
+    cmp x10, x12
+    csel x10, x12, x10, hi
+    b 1b
+2:
+    mov x0, x10
+    mov x1, #1
+    b 9f
+4:                              // a numeric variable, ended by ';'
+    add x19, x19, #1
+    address x9, namebuf
+    stp xzr, xzr, [x9]
+    mov x10, #0
+5:
+    cmp x19, x20
+    b.hs illegal_call
+    ldrb w11, [x19], #1
+    cmp w11, #';'
+    b.eq 7f
+    sub w12, w11, #'a'
+    cmp w12, #25
+    b.hi 51f
+    sub w11, w11, #32
+51:
+    sub w12, w11, #'A'
+    cmp w12, #25
+    b.ls 6f
+    cbz x10, 52f                // a name starts with a letter
+    cmp w11, #'.'
+    b.eq 6f
+    sub w12, w11, #'0'
+    cmp w12, #9
+    b.ls 6f
+    b illegal_call
+52:
+    cmp w11, #' '
+    b.eq 5b
+    b illegal_call
+6:
+    cmp x10, #14
+    b.hs 5b
+    strb w11, [x9, x10]
+    add x10, x10, #1
+    b 5b
+7:
+    cbz x10, illegal_call
+    mov x0, #K_NUM
+    bl find_var
+    cbz x0, 8f                  // never set: 0
+    ldr x0, [x0, #24]
+8:
+    mov x1, #1
+9:
+    unframe
+
+// x0 = note number (0: a rest), x1 = length (1-64): takes any dots and
+// queues it, with the silence that MN and MS leave after a note.
+play_note:
+    frame                       // not benter: x19 moves past the dots
+    stp x21, x22, [sp, #-32]!
+    str x23, [sp, #16]
+    mov x21, x0
+    gld x9, play_tempo
+    mul x9, x9, x1
+    ldr x22, =240000000         // a whole note in microseconds, times T
+    udiv x22, x22, x9
+1:
+    bl play_peek
+    cmp w0, #'.'
+    b.ne 2f
+    add x19, x19, #1
+    lsr x9, x22, #40
+    cbnz x9, 1b
+    add x22, x22, x22, lsl #1
+    lsr x22, x22, #1
+    b 1b
+2:
+    mov x9, #1000
+    udiv x22, x22, x9           // ms
+    mov x9, #4194304
+    cmp x22, x9
+    csel x22, x9, x22, hi
+    mov x23, #0                 // the silence after it
+    mov x0, #0
+    cbz x21, 4f
+    gld x9, play_art            // eighths that sound
+    mul x9, x22, x9
+    lsr x9, x9, #3
+    sub x23, x22, x9
+    mov x22, x9
+    sub x21, x21, #1
+    mov x9, #12
+    udiv x10, x21, x9           // octave
+    msub x11, x10, x9, x21      // semitone
+    address x12, play_millihertz
+    ldr w0, [x12, x11, lsl #2]  // in octave 6
+    mov x9, #6
+    sub x9, x9, x10
+    mov x12, #500
+    lsl x12, x12, x9
+    add x0, x0, x12
+    lsl x12, x12, #1
+    udiv x0, x0, x12
+4:
+    mov x1, x22
+    bl sound_queue
+    cbz x23, 9f
+    mov x0, #0
+    mov x1, x23
+    bl sound_queue
+9:
+    ldr x23, [sp, #16]
+    ldp x21, x22, [sp], #32
+    unframe
 
 stmt_list:
     benter
@@ -3011,6 +3496,7 @@ stmt_run:
     bl parse_uint
     mov x19, x0
 2:
+    bl sound_stop
     bl clear_vars
     address x0, prog_area
     gld x9, prog_end
@@ -3234,6 +3720,9 @@ stmt_table:
     entry kw_load, stmt_load
     entry kw_save, stmt_save
     entry kw_system, stmt_system
+    entry kw_beep, stmt_beep
+    entry kw_sound, stmt_sound
+    entry kw_play, stmt_play
     .word 0, 0
 
 .macro fentry name, handler
@@ -3297,6 +3786,9 @@ kw_new: .asciz "NEW"
 kw_load: .asciz "LOAD"
 kw_save: .asciz "SAVE"
 kw_system: .asciz "SYSTEM"
+kw_beep: .asciz "BEEP"
+kw_sound: .asciz "SOUND"
+kw_play: .asciz "PLAY"
 kw_or: .asciz "OR"
 kw_and: .asciz "AND"
 kw_not: .asciz "NOT"
@@ -3343,6 +3835,11 @@ e21: .asciz "Line buffer overflow"
 crlf_text: .ascii "\r\n"
 qmark_text: .ascii "? "
 cls_text: .byte 27, '[', '2', 'J', 27, '[', 'H'
+play_semitones: .byte 9, 11, 0, 2, 4, 5, 7      // A to G above C
+.balign 4
+play_millihertz:                // C to B of octave 6 (N73 to N84)
+    .word 4186009, 4434922, 4698636, 4978032, 5274041, 5587652
+    .word 5919911, 6271927, 6644875, 7040000, 7458620, 7902133
 .balign 4
 .ltorg
 
@@ -3368,6 +3865,12 @@ break_flag: .skip 8
 break_saved: .skip 8
 poll_count: .skip 8
 load_handle: .skip 8
+sound_used: .skip 8
+play_octave: .skip 8
+play_len: .skip 8
+play_tempo: .skip 8
+play_art: .skip 8               // eighths of a note that sound
+play_bg: .skip 8                // 1: MB
 namebuf: .skip 16
 numbuf: .skip 32
 fname: .skip 80
