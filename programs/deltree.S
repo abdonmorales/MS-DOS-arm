@@ -515,7 +515,14 @@ entry:
     mov x0, x22
     address x1, sub_name
     dos 0x60
-    cbnz x1, 31f
+    cbz x1, 30f
+    say "Path too long - "
+    mov x0, x22
+    bl puts
+    bl crlf
+    bl set_failed
+    b 32f
+30:
     address x9, sub_name
     ldrb w2, [x9]
     cmp w2, w28
@@ -531,6 +538,7 @@ entry:
 31:
     mov x0, x22
     bl report
+32:
     strb wzr, [x26]
     mov x20, x26
 passed:
