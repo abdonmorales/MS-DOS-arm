@@ -120,6 +120,10 @@ def populate(disk):
         disk.md(path)
         disk.put(path + '/f', b'x')
     disk.put('T/LONG/shallow.txt', b'x')
+    disk.md('T/OPEN', 'T/OPEN/a', 'T/OPEN/m', 'T/OPEN/z', 'T/Two Words', 'T/Two Words/sub')
+    for name in ('T/OPEN/a/1', 'T/OPEN/m/2', 'T/OPEN/z/3', 'T/OPEN/4', 'T/Two Words/sub/k',
+                 'T/Two Words/stay'):
+        disk.put(name, b'x')
     disk.md('T/GL', 'T/GL/match1', 'T/KEEP', 'T/JN', 'T/JN/MNT')
     disk.put('T/GL/match1/in', b'x')
     disk.put('T/GL/match2', b'x')
@@ -134,6 +138,8 @@ class Session:
                '-device', 'virtio-blk-pci,drive=dos', '-nographic', '-monitor', 'none',
                '-net', 'none', '-no-reboot', '-boot', 'menu=on,splash-time=0']
         self.timeout = args.timeout
+        # The firmware's console shows BEL as '?'.
+        self.beep = b'\x07' if args.mode == 'native' else b'?'
         self.process = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT)
         self.selector = selectors.DefaultSelector()
@@ -216,8 +222,8 @@ def choice_checks(s):
     s.command('CHOICE', b'[Y,N]?Y\n', code=1, answers=[(rb'\[Y,N\]\?', 'y')])
     s.command('CHOICE Go on', b'Go on[Y,N]?N\n', code=2, answers=[(rb'\]\?', 'N')])
     # An invalid key beeps and is not accepted.
-    s.command('CHOICE /C:abc Pick one', b'Pick one[A,B,C]?\x07C\n', code=3,
-              answers=[(rb'\]\?', 'z'), (rb'\x07', 'c')])
+    s.command('CHOICE /C:abc Pick one', b'Pick one[A,B,C]?' + s.beep + b'C\n', code=3,
+              answers=[(rb'\]\?', 'z'), (re.escape(s.beep), 'c')])
     s.command('CHOICE/Cxyz/N Silent', b'Silent', code=2, absent=(b'[X',),
               answers=[(rb'Silent', 'y')])
     s.command('CHOICE /S /C:aA', b'[a,A]?A\n', code=2, answers=[(rb'\]\?', 'A')])
@@ -228,8 +234,8 @@ def choice_checks(s):
     if not 2.0 < time.monotonic() - started < 12:
         raise RuntimeError('CHOICE /T:c,3 did not wait about three seconds')
     s.command('CHOICE /Tn,0', b'[Y,N]?N\n', code=2)
-    s.command('CHOICE /T:n,30', b'[Y,N]?\x07Y\n', code=1,
-              answers=[(rb'\]\?', 'q'), (rb'\x07', 'y')])
+    s.command('CHOICE /T:n,30', b'[Y,N]?' + s.beep + b'Y\n', code=1,
+              answers=[(rb'\]\?', 'q'), (re.escape(s.beep), 'y')])
     s.command('echo n| CHOICE', b'[Y,N]?N\n', code=2)
     s.command('CHOICE <T\\YES.TXT', b'[Y,N]?Y\n', code=1)
     s.command('CHOICE <T\\ZZZ.TXT', b'[Y,N]?', code=255)
@@ -309,6 +315,8 @@ def move_checks(s):
     s.command('type T\\M1\\six.txt', b'six')
     s.command('MOVE "T\\M1\\Long File Name.text" "T\\DST\\A Longer Quoted Name.text"', b'[ok]',
               code=0)
+    s.command('MOVE "T\\M1"\\seven.txt "T\\DST"\\sept.txt', b'[ok]', code=0)
+    s.command('MOVE T\\DST\\sept.txt T\\M1\\seven.txt', b'[ok]', code=0)
     # Directories.
     s.command('MOVE T\\DIR1 T\\DIR1\\SUB', b'[Cannot move a directory into itself]', code=1)
     s.command('MOVE T\\DIR1 T\\DIR1\\NEW', b'[Cannot move a directory into itself]', code=1)
@@ -344,8 +352,12 @@ def move_checks(s):
     s.command('MOVE /Y T\\M1\\keep.txt D:\\', b'[ok]', code=0)
     s.command('type D:\\keep.txt', b'new text', absent=(b'keep me',))
     s.command('dir D:\\', absent=(b'~M',))
-    # The end of redirected input answers No.
+    # Ctrl-C at the question ends the program with nothing changed.
     s.command('echo z>T\\M1\\one.txt')
+    s.command('MOVE /-Y T\\M1\\one.txt T\\DST', b'^C', code=0, absent=(b'[ok]',),
+              answers=[(ask, '\x03')])
+    s.command('dir T\\M1\\one.txt', b'ONE      TXT')
+    # The end of redirected input answers No.
     s.command('MOVE /-Y T\\M1\\one.txt T\\DST <NUL', code=1, absent=(b'[ok]',))
 
 
@@ -391,6 +403,12 @@ def deltree_checks(s):
     s.command('DELTREE /Y T\\JN', b'Cannot delete T\\JN\\MNT', code=1)
     s.command('JOIN C: /D')
     s.command('type C:\\other.txt', b'other')
+    # A file that cannot be deleted (open for redirection): the rest goes,
+    # and the walk ends.
+    s.command('DELTREE /Y T\\OPEN >T\\OPEN\\m\\log', code=1)
+    s.command('type T\\OPEN\\m\\log', b'Cannot delete', b'log - Access denied')
+    # A quote ends nothing: this is one name, not "T\Two Words" and "\sub".
+    s.command('DELTREE /Y "T\\Two Words"\\sub', code=0)
     # The other drive, several names at once.
     s.command('md B:\\X')
     s.command('md B:\\X\\Y')
@@ -437,6 +455,8 @@ def check_disk(disk):
     content('T/M1/hid.txt', b'hidden\r\n')
     content('T/DST/A Longer Quoted Name.text', b'long name\r\n')
     content('T/HOLD/dir2/SUB/in.txt', b'inside\r\n')
+    gone('T/OPEN/a', 'T/OPEN/z', 'T/OPEN/4', 'T/OPEN/m/2', 'T/Two Words/sub')
+    content('T/Two Words/stay', b'x')
     content('T/W2/b.tmp', b'bbb')
     content('T/W2/c.tmp', b'ccc')
     for name in ('T/CW/IN', 'T/KEEP', 'T/GL/other', 'T/JN/MNT'):

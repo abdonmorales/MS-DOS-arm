@@ -59,24 +59,19 @@ item:
     address x9, items
     str x20, [x9, x21, lsl #3]
     add x21, x21, #1
+    // Quotes protect what is inside them ("My Dir"\x is one name).
     mov x3, #0
-    cmp w2, #'"'
-    b.ne 3f
-    add x19, x19, #1
-1:
-    ldrb w2, [x19]
-    cbz w2, 5f
-    add x19, x19, #1
-    cmp w2, #'"'
-    b.eq 5f
-    cmp x3, #PATH_MAX
-    b.hs too_long
-    strb w2, [x20, x3]
-    add x3, x3, #1
-    b 1b
+    mov x4, #0                  // inside quotes
 3:
     ldrb w2, [x19]
     cbz w2, 5f
+    cmp w2, #'"'
+    b.ne 31f
+    eor x4, x4, #1
+    add x19, x19, #1
+    b 3b
+31:
+    cbnz x4, 4f
     cmp w2, #' '
     b.eq 5f
     cmp w2, #9
@@ -89,6 +84,7 @@ item:
     b.eq 5f
     cmp w2, #'/'
     b.eq 5f
+4:
     add x19, x19, #1
     cmp x3, #PATH_MAX
     b.hs too_long
@@ -212,6 +208,9 @@ parsed:
     bl move_directory
     leave
 files:
+    mov x0, #0x23               // gone again when the program ends
+    address x1, on_break
+    dos 0x25
     bl collect
     address x9, matches
     ldr x26, [x9]
@@ -292,10 +291,14 @@ files:
     bl strcpy
 9:
     bl move_file
-91:
-    address x9, stopped
+    address x9, critical
+    str xzr, [x9]
+    address x9, broken          // Ctrl-C: stop between files
     ldr x10, [x9]
-    cbnz x10, finish
+    cbz x10, 91f
+    bl set_failed
+    b finish
+91:
     mov x0, x23
     bl strlen
     add x23, x23, x0
@@ -532,6 +535,7 @@ move_file:
     mov x10, #1
     str x10, [x9]
 2:
+    bl hold_break
     bl set_aside
     cbnz x0, 90f
     mov x19, #1
@@ -549,6 +553,7 @@ move_file:
     bl restore
     b 91f
 3:
+    bl hold_break
     // 56h refuses a read-only file: lift the attribute around it.
     tbz x23, #0, 4f
     mov x0, x20
@@ -602,6 +607,9 @@ move_file:
     mov x0, x24
 90: // x0 = DOS error
     mov x24, x0
+    address x9, broken          // Ctrl-C: said already
+    ldr x10, [x9]
+    cbnz x10, 99f
     bl put_pair
     say " ["
     mov x0, x24
@@ -722,14 +730,6 @@ copy_delete:
     mov x19, x0
     mov x24, #0                 // error
     mov x25, #0                 // bytes
-    address x9, broken
-    str xzr, [x9]
-    mov x0, #0x23               // Ctrl-C must not leave half a file
-    dos 0x35
-    mov x26, x0
-    mov x0, #0x23
-    address x1, on_break
-    dos 0x25
     address x0, spath
     mov x1, #0
     bl fopen
@@ -864,26 +864,28 @@ copy_delete:
     cbnz x24, 95f
     mov x24, #5
 95:
-    mov x0, #0x23
-    mov x1, x26
-    dos 0x25
-    address x9, broken
-    ldr x10, [x9]
-    cbz x10, 96f
-    say "^C\r\n"
-    address x9, stopped
-    mov x10, #1
-    str x10, [x9]
-96:
     mov x0, x24
     leave
 
-// Ctrl-C during a copy: note it and go on to the clean-up.
+// Vector 23h. While a file is in between (one name aside, a copy half
+// written) Ctrl-C is only noted; otherwise it ends the program as usual.
 on_break:
+    address x1, critical
+    ldr x2, [x1]
+    cbz x2, 1f
     address x1, broken
     mov x2, #1
     str x2, [x1]
     mov x0, #0
+    ret
+1:
+    mov x0, #1
+    ret
+
+hold_break:
+    address x9, critical
+    mov x10, #1
+    str x10, [x9]
     ret
 
 // x0 = source directory, x1 = destination. Returns x0 = ERRORLEVEL.
@@ -1356,7 +1358,7 @@ nsources: .skip 8
 matches: .skip 8
 yes_all: .skip 8
 failed: .skip 8
-stopped: .skip 8
+critical: .skip 8
 broken: .skip 8
 trailing: .skip 8
 items: .skip 8 * MAX_ITEMS

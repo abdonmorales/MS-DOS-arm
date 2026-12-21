@@ -22,36 +22,94 @@
 
 main:
     enter
-    mov x19, x0
+    mov x19, x0                 // cursor
     mov x20, #0                 // names
+    address x21, name_space     // next free byte of the copies
+    // Not next_arg: it ends an argument at a closing quote, so "My Dir"\x
+    // would name two things. Here quotes only protect what is inside them.
 1:
-    mov x0, x19
-    bl next_arg
-    mov x19, x1
-    ldrb w2, [x0]
+    ldrb w2, [x19]
     cbz w2, 4f
+    cmp w2, #' '
+    b.eq 11f
+    cmp w2, #9
+    b.eq 11f
+    cmp w2, #13
+    b.eq 11f
+    cmp w2, #','
+    b.eq 11f
+    cmp w2, #';'
+    b.eq 11f
     cmp w2, #'/'
     b.eq 2f
+    mov x3, #0                  // length
+    mov x4, #0                  // inside quotes
+12:
+    ldrb w2, [x19]
+    cbz w2, 16f
+    cmp w2, #'"'
+    b.ne 13f
+    eor x4, x4, #1
+    add x19, x19, #1
+    b 12b
+13:
+    cbnz x4, 15f
+    cmp w2, #' '
+    b.eq 16f
+    cmp w2, #9
+    b.eq 16f
+    cmp w2, #13
+    b.eq 16f
+    cmp w2, #','
+    b.eq 16f
+    cmp w2, #';'
+    b.eq 16f
+    cmp w2, #'/'
+    b.eq 16f
+15:
+    add x19, x19, #1
+    cmp x3, #PATH_MAX
+    b.hs too_long
+    strb w2, [x21, x3]
+    add x3, x3, #1
+    b 12b
+16:
+    strb wzr, [x21, x3]
+    cbz x3, 1b
     cmp x20, #MAX_ARGS
     b.hs too_many
-    mov x21, x0
-    bl strlen
-    cmp x0, #PATH_MAX
-    b.hi too_long
     address x9, names
     str x21, [x9, x20, lsl #3]
     add x20, x20, #1
+    add x21, x21, x3
+    add x21, x21, #1
+    b 1b
+11:
+    add x19, x19, #1
     b 1b
 2:
-    ldrb w2, [x0, #1]
-    ldrb w3, [x0, #2]
-    cbnz w3, bad_switch
-    cmp w2, #'?'
-    b.eq help
-    mov w0, w2
+    ldrb w0, [x19, #1]
+    cmp w0, #'?'
+    b.eq 21f
     bl toupper
     cmp w0, #'Y'
     b.ne bad_switch
+21:
+    mov x22, x0
+    ldrb w2, [x19, #2]
+    cbz w2, 22f
+    cmp w2, #' '
+    b.eq 22f
+    cmp w2, #9
+    b.eq 22f
+    cmp w2, #13
+    b.eq 22f
+    cmp w2, #'/'
+    b.ne bad_switch
+22:
+    add x19, x19, #2
+    cmp w22, #'?'
+    b.eq help
     address x9, assume_yes
     mov x10, #1
     str x10, [x9]
@@ -637,6 +695,7 @@ drive_dot: .asciz "A:."
 assume_yes: .skip 8
 failed: .skip 8
 names: .skip 8 * MAX_ARGS
+name_space: .skip (PATH_MAX + 1) * (MAX_ARGS + 1)
 skip: .skip 8 * MAX_DEPTH
 ends: .skip 8 * MAX_DEPTH
 cur: .skip PBUF
