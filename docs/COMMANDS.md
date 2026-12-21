@@ -524,6 +524,28 @@ memory summary. `/F` fixes errors (lost chains become `FILEnnnn.CHK` files
 in the root, or are freed); `/V` lists every file. With a file
 specification it also reports whether those files are contiguous.
 
+### CHOICE
+
+```
+CHOICE [/C[:]choices] [/N] [/S] [/T[:]c,nn] [text]
+```
+
+Shows `text[Y,N]?`, waits for one of the choices and ends with its position
+as the ERRORLEVEL (1 for the first), for use in batch files (MS-DOS 6).
+`/C` sets the choices (default `YN`), `/N` hides the list and `?`, `/S`
+tells upper from lower case, `/T:c,nn` chooses `c` after `nn` seconds
+(0-99); `c` must be one of the choices. Other keys beep. Quote a text that
+contains `/`. ERRORLEVEL 255 means an error, including redirected input that
+ends without a choice (with `/T` the default is then taken when the time is
+up); Ctrl-C gives 0.
+
+```
+CHOICE /C:RQ /T:R,10 Run or quit
+IF ERRORLEVEL 2 GOTO END
+```
+
+**Differences:** in firmware mode the console may show the beep as `?`.
+
 ### COMP
 
 ```
@@ -533,6 +555,24 @@ COMP [file1] [file2]
 Compares files byte by byte. `file1` may contain wildcards; `file2` may be
 a directory or a template. Missing names are asked for. It shows up to 10
 mismatches and then asks `Compare more files (Y/N) ?`.
+
+### DELTREE
+
+```
+DELTREE [/Y] [d:]path [[d:]path...]
+```
+
+Deletes files, and directories with everything in them, including hidden,
+system and read-only entries (MS-DOS 6). It asks about each name unless
+`/Y`. Wildcards in the last part of a path match files and directories. The
+root, `.`, `..` and any directory that holds some drive's current directory
+(also through `SUBST`) are refused before anything is deleted. A drive
+`JOIN`ed below the tree is left alone. What cannot be deleted (an open file,
+a path longer than DOS allows) is reported and the rest is still deleted.
+ERRORLEVEL 0 when everything named is gone, 1 otherwise.
+
+**Differences:** a name that does not exist is reported and gives
+ERRORLEVEL 1 (DOS 6 said nothing).
 
 ### DISKCOMP, DISKCOPY
 
@@ -725,6 +765,34 @@ command | MORE
 
 Shows standard input a screen (24 lines) at a time, with `-- More --`
 between screens.
+
+### MOVE
+
+```
+MOVE [/Y | /-Y] [d:][path]file1[,[d:][path]file2...] destination
+```
+
+Moves files (wildcards and a comma-separated list are allowed) or renames a
+directory (MS-DOS 6). Each file is shown as
+`a:\x\f.txt => a:\y\f.txt [ok]`. Several files need a directory as the
+destination; MOVE offers to make it. A directory may also be moved into
+another one on the same drive, but not into itself, not to another drive,
+and not while it holds a drive's current directory.
+
+On the same drive a file is renamed. To another drive it is copied with its
+date, time and attributes, and the source is deleted only after every write
+and the close have succeeded. A file that is being overwritten is kept under
+a temporary name (`~Mnn.$$$`) until its replacement is complete, so a full
+disk or an error leaves both files as they were; a file is never moved onto
+itself. Overwriting is confirmed (`Yes/No/All`) unless `/Y` is given or
+`COPYCMD` contains `/Y`; `/-Y` always asks. Read-only destinations are
+refused; hidden and system files are not matched. ERRORLEVEL 0 when
+everything was moved, 1 otherwise (also when you answer No).
+
+**Differences:** DOS 6.22 did not ask before overwriting in batch files; a
+program cannot tell, so use `/Y` there. Overwriting across drives needs room
+for both files for a moment. If the destination is typed as the 8.3 alias of
+a long name, the new file gets the name as typed.
 
 ### PRINT
 
