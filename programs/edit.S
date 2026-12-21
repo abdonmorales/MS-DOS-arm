@@ -155,7 +155,7 @@ main:
     setv redraw, R_ALL
     out esc_clear
 main_loop:
-    bl input_pending
+    bl input_settles
     cbnz x0, 1f
     bl render
 1:
@@ -1713,11 +1713,21 @@ save_to:
     cbnz x0, 6f
     mov x0, x24
     dos 0x68                    // to the disk, so that errors show now
-    cbnz x1, 6f
+    cbnz x1, 51f
     mov x0, x24
     bl fclose
-    cbnz x1, 7f
+    cbnz x1, 52f
     b 8f
+51:
+    cmp x0, #5
+    b.ne 6f
+    mov x0, #E_DISK_FULL
+    b 6f
+52:
+    cmp x0, #5
+    b.ne 7f
+    mov x0, #E_DISK_FULL
+    b 7f
 6:
     mov x25, x0
     mov x0, x24
@@ -1824,10 +1834,13 @@ write_all:
     b 1b
 2:
     mov x0, #0
-3:
     leave
+3:
+    cmp x0, #5                  // the kernel's answer to a full volume too
+    b.ne 5f
 4:
     mov x0, #E_DISK_FULL
+5:
     leave
 
 // x0 = where, x1 = value (< 1000): three digits.
@@ -2136,6 +2149,28 @@ input_pending:
     lv x1, ctrl_c_flag
     orr x0, x0, x1
     unframe
+
+// Returns x0 = 1 if input waits or arrives within a few milliseconds. No
+// redraw starts inside a paste: the console driver keeps only 255 bytes, so
+// bytes would be lost while the screen is written.
+input_settles:
+    enter
+    mrs x0, cntfrq_el0
+    mov x1, #125                // 8 ms
+    udiv x19, x0, x1
+    isb
+    mrs x20, cntvct_el0
+1:
+    bl input_pending
+    cbnz x0, 2f
+    yield
+    isb
+    mrs x1, cntvct_el0
+    sub x1, x1, x20
+    cmp x1, x19
+    b.lo 1b
+2:
+    leave
 
 // x0 = milliseconds to wait, or -1 for as long as it takes. Returns x0 =
 // the next byte, or -1.
@@ -3490,7 +3525,7 @@ error_table:
     .byte 32
     .asciz "Sharing violation"
     .byte E_DISK_FULL
-    .asciz "Disk full"
+    .asciz "Disk full or write error"
     .byte 80
     .asciz "File exists"
     .byte E_TOO_BIG
