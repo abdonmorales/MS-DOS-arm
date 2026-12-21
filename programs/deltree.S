@@ -436,7 +436,7 @@ level:
     sub x2, x20, x22
     add x2, x2, #2
     cmp x2, #PATH_MAX
-    b.hi remove                 // nothing can be listed: only if empty
+    b.hi unlisted
     address x1, backslash_star
     mov x0, x1
     mov x1, x20
@@ -538,12 +538,20 @@ passed:
     add x2, x2, #1
     str x2, [x23, x19, lsl #3]
     b level
+unlisted:                       // nothing in it can be named: only if empty
+    mov x0, x22
+    dos 0x3a
+    mov x27, x1
+    cbz x27, pop
+    b 2f
 search_ended:
     cmp x0, #18                 // no more entries
     b.eq remove
     mov x27, #1                 // it stays
-    cmp x0, #3                  // listed by its parent: too long to open
-    b.ne 1f
+    sub x2, x20, x22            // listed by its parent but not openable:
+    cmp x2, #250                // at this length, the path limit
+    b.lo 1f
+2:
     say "Path too long - "
     mov x0, x22
     bl puts
