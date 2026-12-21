@@ -824,6 +824,31 @@ TREE [d:][path] [/F] [/A]
 Draws the directory structure with code page 437 line characters, or plain
 ASCII with `/A`. `/F` also lists the files in each directory.
 
+### UNDELETE
+
+```
+UNDELETE [d:][path][filename] [/LIST] [/ALL] [/DT]
+```
+
+Recovers deleted files on a FAT volume (after MS-DOS 6, "DOS method" only).
+`/LIST` shows the deleted entries that match, each as "can be recovered",
+"some clusters lost" or "destroyed". Otherwise it asks `Undelete (Y/N)?`
+and then for the first character of the name. When the long name survived
+and its checksum agrees, the long name comes back and no character is asked
+for. `/ALL` recovers everything recoverable without asking, using `#`, `%`,
+`&`, a digit or a letter where the first character is unknown. `/DT` is
+accepted, but Delete Tracker and Delete Sentry are not provided.
+
+Limits: a file is assumed to have been contiguous. It is recovered only if
+the whole run of clusters from its old start is free; a fragmented file, or
+one whose space was reused, is skipped or (if it was fragmented and the run
+happens to be free) comes back with wrong contents, so check what you
+recover. Deleted directories are listed but not recovered. A long name whose
+length is a multiple of 13 characters, or whose first slots were reused, can
+come back cut short. Long names with non-ASCII characters are shown with
+`_`. On FAT32, entries deleted by systems that clear the high cluster word
+cannot be recovered correctly.
+
 ### XCOPY
 
 ```
