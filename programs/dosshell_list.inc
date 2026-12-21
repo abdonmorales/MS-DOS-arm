@@ -555,6 +555,7 @@ tree_remove:
     mov x19, x0
     mov x20, x1
     cbz x20, 2f
+    stg xzr, tree_cut
     add x0, x19, x20
     bl node_ptr
     mov x21, x0
@@ -579,7 +580,6 @@ tree_remove:
     sub x0, x19, #1
 1:
     stg x0, tree_cur
-    stg xzr, tree_cut
 2:
     leave
 

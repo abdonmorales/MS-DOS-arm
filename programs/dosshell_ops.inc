@@ -16,7 +16,7 @@ target_next:
     ldg x1, file_cur
     ldg x2, file_count
     cmp x2, #0
-    ccmp x19, x1, #0, ne        // start <= current, in a non-empty list
+    ccmp x19, x1, #2, ne        // start <= current, in a non-empty list
     mov x0, #-1
     csel x0, x1, x0, ls
     leave
@@ -283,8 +283,10 @@ transfer:
     mov x1, #0
     dos 0x43
     mov x23, #0                 // destination exists
+    mov x26, #0                 // and its attributes
     cbnz x1, 3f
     tbnz x0, #4, 82f
+    mov x26, x0
     mov x23, #1
     b 4f
 3:
@@ -297,11 +299,15 @@ transfer:
     cbnz x1, src_close_error
     mov x24, x0                 // source attributes
     cbz x23, 5f
+    // A read-only destination is always asked about.
+    cstr x2, "This file is read-only. Replace it anyway?"
+    tbnz x26, #0, 41f
     ldg x0, opt_confirm_replace
     cbz x0, 5f
+    cstr x2, "This file exists. Replace it?"
+41:
     cstr x0, "Replace"
     mov x1, x20
-    cstr x2, "This file exists. Replace it?"
     mov x3, #2
     bl message_box
     cmp x0, #1
