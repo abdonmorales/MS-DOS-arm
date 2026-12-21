@@ -102,7 +102,7 @@ registers allowed by AAPCS64. All structures are little endian.
 
 Every number from `00h` to `6Ch` is dispatched (DISPATCH.ASM's table, in
 [src/dispatch.S](src/dispatch.S)), plus the ARM DOS extensions `E0h` to
-`E4h`; other numbers above `6Ch` return error 1. A
+`E6h`; other numbers above `6Ch` return error 1. A
 failing call (`x1=1`) is recorded for `59h`. `tools/unit.py` checks that the
 binary's table matches this list.
 
@@ -197,6 +197,8 @@ binary's table matches this list.
 | `E2h` | `x0` subfunction 0 | ARM DOS extension: screen information (below) |
 | `E3h` | `x0` subfunction 0–5 | ARM DOS extension: MODE device settings (below) |
 | `E4h` | `x0` subfunction 0–5 | ARM DOS extension: PRINT spooler (below) |
+| `E5h` | None | ARM DOS extension number, reserved: error 1 |
+| `E6h` | `x0` command line | ARM DOS extension: run a COMMAND line (below); `x0` ERRORLEVEL, `x2` 1 if it was `EXIT` |
 
 Date and time (`src/clock.S`): the clock is loaded from the real-time clock at
 boot, and `2Bh`/`2Dh` (so also `DATE`, `TIME` and `CLOCK$` writes) store it
@@ -377,6 +379,23 @@ capacity of 0, a send length outside 14–1514 or a mode above 6, 21 the device 
 (or broke the queue protocol, after which the driver is off until reboot).
 There is one receiver for the whole system: a program that does not want
 other programs' traffic must tolerate and ignore it.
+### Run a command line (E6h, ARM DOS extension)
+
+What undocumented INT 2Eh did: COMMAND runs the ASCIIZ line at `x0` (at most
+255 characters) as if it had been typed at the prompt: an internal command, a
+program, a batch file, with redirection and pipes. `DOSSHELL.EXE` is the user.
+The caller's standard handles apply, and changes to the current drive,
+directory, environment and `PATH` last, as at the prompt. The line runs
+outside any batch file or `FOR` that started the caller: `ECHO OFF` in it does
+not outlast it, and a batch file it names returns to the caller. `x0` returns
+ERRORLEVEL, `x2` = 1 if the line ran `EXIT` (the caller decides what that
+means; the system does not stop). A name that is not found prints "Bad command
+or file name", as at the prompt, and still returns `x1=0`. Ctrl-C while the
+line runs never ends the calling program. Programs a protected caller starts
+this way are protected, as with `4Bh`, so a program whose users may start
+FORMAT or CHKDSK needs kernel access. Errors: 87 line too long, 8 more than 4
+programs inside this call at once.
+
 ### Screen information (E2h, ARM DOS extension)
 
 Subfunction 0 (`x0` = 0) returns `x0` = 1 when the native kernel draws the

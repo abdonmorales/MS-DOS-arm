@@ -7,7 +7,7 @@
 // the DOS error code in x0. Every failing call is recorded for 59h.
 .equ DOS_MAX_FUNCTION, 0x6c
 .equ ARMDOS_DISK_FUNCTION, 0xe0  // ARM DOS extension: table slot 6Dh
-.equ ARMDOS_LAST_FUNCTION, 0xe4  // E0h-E4h fill slots 6Dh-71h
+.equ ARMDOS_LAST_FUNCTION, 0xe6  // E0h-E6h fill slots 6Dh-73h
 .equ ARMDOS_NET_FUNCTION, 0xe1   // ARM DOS extension: table slot 6Eh
 .equ ARMDOS_SCREEN_FUNCTION, 0xe2 // ARM DOS extension: fbcon_dos_info
 .equ SDA_CRITICAL, 0
@@ -240,6 +240,8 @@ dos_table:
     dosfn dos_reserved_extension    // E2 (fbcon_dos_info, before the table)
     dosfn mode_services             // E3 (ARM DOS MODE device settings)
     dosfn print_services            // E4 (ARM DOS PRINT spooler)
+    dosfn dos_reserved_extension    // E5 (reserved)
+    dosfn dos_run_command           // E6 (ARM DOS command line, INT 2Eh)
 
 // A slot whose number is handled before the table: as an unknown function.
 dos_reserved_extension:
