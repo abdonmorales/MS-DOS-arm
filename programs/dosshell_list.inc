@@ -757,6 +757,11 @@ tree_select:
     cbnz x1, 8f
     bl get_cwd
     bl files_load
+    ldg x0, file_error
+    cbz x0, 9f
+    address x1, cwd
+    bl show_error
+9:
     leave
 7:
     mov x0, #3
