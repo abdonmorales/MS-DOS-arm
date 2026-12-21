@@ -415,6 +415,7 @@ collect:
     b 4b
 5:
     strb wzr, [x2, x3]
+52:                             // spath holds the directory part
     address x0, dta + 24
     bl strlen
     add x0, x0, x24
@@ -447,7 +448,7 @@ collect:
     cbz x23, 1b
 7:
     dos 0x4f
-    cbz x1, 5b
+    cbz x1, 52b
     b 1b
 not_found:
     say "File not found - "
@@ -575,6 +576,11 @@ move_file:
     bl set_attr
 51:
     mov x0, x24
+    cmp x0, #2                  // the source exists, so it is the
+    b.ne 52f                    // destination's directory that does not
+    mov x0, #3
+    b 80f
+52:
     cmp x0, #17                 // another drive
     b.ne 80f
     mov x0, x23
@@ -755,10 +761,24 @@ copy_delete:
     mov x0, x21
     address x1, buffer
     bl fwrite
-    cbnz x1, 7f
+    cbnz x1, 21f
     cmp x0, x22
     b.eq 2b
     mov x0, #39                 // disk full
+    b 7f
+21: // The kernel reports a full disk as error 5: ask how much is free.
+    mov x23, x0
+    address x9, dname           // the drive it is really on
+    ldrb w0, [x9]
+    sub x0, x0, #'A' - 1
+    dos 0x36
+    mov x3, x0
+    mov x0, x23
+    cbnz x1, 7f
+    mul x3, x3, x2
+    cmp x3, x22
+    b.hs 7f
+    mov x0, #39
     b 7f
 3:
     mov x0, x20                 // the copy keeps the date and time
