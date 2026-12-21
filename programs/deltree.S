@@ -541,9 +541,18 @@ passed:
 search_ended:
     cmp x0, #18                 // no more entries
     b.eq remove
+    mov x27, #1                 // it stays
+    cmp x0, #3                  // listed by its parent: too long to open
+    b.ne 1f
+    say "Path too long - "
+    mov x0, x22
+    bl puts
+    bl crlf
+    bl set_failed
+    b pop
+1:
     mov x0, x22
     bl report
-    mov x27, #1
     b pop
 remove:
     mov x0, x22

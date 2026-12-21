@@ -244,6 +244,13 @@ def choice_checks(s):
     s.command('CHOICE /T:y,1 <T\\ZZZ.TXT', b'Y\n', code=1)
     s.command('CHOICE /C:abc ctrl', b'^C', code=0, answers=[(rb'\]\?', '\x03')])
     s.command('CHOICE /T:y,60 ctrl', b'^C', code=0, answers=[(rb'\]\?', '\x03')])
+    # The time out runs on across midnight.
+    s.command('TIME 23:59:58')
+    started = time.monotonic()
+    s.command('CHOICE /T:n,4 midnight', b'midnight[Y,N]?N\n', code=2)
+    if not 2.5 < time.monotonic() - started < 14:
+        raise RuntimeError('CHOICE /T across midnight did not wait about four seconds')
+    s.command('TIME 12:00')
     s.command('CHOICE /T:x,5', b'Timeout default not in', code=255)
     s.command('CHOICE /T:y,100', b'Incorrect timeout syntax', code=255)
     s.command('CHOICE /T:y', b'Incorrect timeout syntax', code=255)
@@ -396,7 +403,7 @@ def deltree_checks(s):
     s.command('DELTREE /Y T\\DEEP', b'Deleting T\\DEEP...', code=0, absent=(b'Cannot', b'long'))
     s.command('DELTREE /Y T\\BIG3 T\\BIG2', b'Deleting T\\BIG2...', code=0, absent=(b'Cannot',))
     # Deeper than a DOS path reaches: said, and it still ends.
-    s.command('DELTREE /Y T\\LONG', b'Cannot delete', code=1)
+    s.command('DELTREE /Y T\\LONG', b'Path too long - T\\LONG\\level0', code=1)
     # A drive joined below the tree is another drive: left alone.
     s.command('echo other>C:\\other.txt')
     s.command('JOIN C: A:\\T\\JN\\MNT')
@@ -457,6 +464,7 @@ def check_disk(disk):
     content('T/HOLD/dir2/SUB/in.txt', b'inside\r\n')
     gone('T/OPEN/a', 'T/OPEN/z', 'T/OPEN/4', 'T/OPEN/m/2', 'T/Two Words/sub')
     content('T/Two Words/stay', b'x')
+    gone('T/LONG/shallow.txt')
     content('T/W2/b.tmp', b'bbb')
     content('T/W2/c.tmp', b'ccc')
     for name in ('T/CW/IN', 'T/KEEP', 'T/GL/other', 'T/JN/MNT'):
