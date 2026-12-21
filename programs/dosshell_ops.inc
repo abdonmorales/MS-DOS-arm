@@ -473,6 +473,17 @@ copy_file:
 4:                              // writing failed
     mov x27, x0
     mov x28, x20
+    cmp x0, #5                  // how a full disk reads on a file of our own
+    b.ne 41f
+    address x0, true_dest
+    ldrb w0, [x0]
+    sub w0, w0, #('A' - 1)
+    dos 0x36
+    cbnz x1, 41f
+    mul x0, x0, x2              // bytes free
+    cmp x0, #COPY_SIZE
+    b.hs 41f
+    mov x27, #39
 41:
     mov x0, x26
     dos 0x49
