@@ -821,10 +821,50 @@ def test_pcie_math(kernel):
     return calls
 
 
+def test_firmware_keys(kernel):
+    """plat_poll_key in firmware mode: every EFI scan code against the bytes
+    a VT220 (and the USB keyboard driver) sends."""
+    cpu = kernel.cpu
+    table, conin, code, keys = (SCRATCH + n * 0x100 for n in range(4))
+    cpu.mem_write(kernel.address('platform_native'), bytes(8))
+    cpu.mem_write(kernel.address('system_table'), table.to_bytes(8, 'little'))
+    cpu.mem_write(table + 48, conin.to_bytes(8, 'little'))
+    cpu.mem_write(conin + 8, code.to_bytes(8, 'little'))
+    # ReadKeyStroke(this, x1 key): takes the u32 at `keys` once, then not ready.
+    cpu.mem_write(code, b''.join(w.to_bytes(4, 'little') for w in (
+        0xd2800002 | (keys & 0xffff) << 5,          # movz x2, #lo
+        0xf2a00002 | (keys >> 16) << 5,             # movk x2, #hi, lsl #16
+        0xb9400043,                                 # ldr w3, [x2]
+        0x34000083,                                 # cbz w3, +16
+        0xb900005f,                                 # str wzr, [x2]
+        0xb9000023,                                 # str w3, [x1]
+        0xd2800000, 0xd65f03c0,                     # mov x0, #0; ret
+    )))
+    # cbz lands on instruction 7 (ret): x0 is still `this`, nonzero.
+    sequences = {0x01: b'\x1b[A', 0x02: b'\x1b[B', 0x03: b'\x1b[C', 0x04: b'\x1b[D',
+                 0x05: b'\x1b[H', 0x06: b'\x1b[F', 0x07: b'\x1b[2~', 0x08: b'\x1b[3~',
+                 0x09: b'\x1b[5~', 0x0a: b'\x1b[6~', 0x0b: b'\x1bOP', 0x0c: b'\x1bOQ',
+                 0x0d: b'\x1bOR', 0x0e: b'\x1bOS', 0x0f: b'\x1b[15~', 0x10: b'\x1b[17~',
+                 0x11: b'\x1b[18~', 0x12: b'\x1b[19~', 0x13: b'\x1b[20~', 0x14: b'\x1b[21~',
+                 0x15: b'\x1b[23~', 0x16: b'\x1b[24~', 0x17: b'\x1b'}
+    calls = 0
+    cases = [(scan, 0, sequences.get(scan, b'')) for scan in range(1, 0x200)]
+    cases += [(0, char, bytes([char])) for char in range(1, 0x7f)]
+    for scan, char, want in cases:
+        cpu.mem_write(keys, (scan | char << 16).to_bytes(4, 'little'))
+        got = bytearray()
+        while (key := kernel.call('plat_poll_key', results=1)[0]) and len(got) < 9:
+            got.append(key)
+            calls += 1
+        if got != want:
+            raise AssertionError(f'scan {scan:#x} char {char:#x}: {bytes(got)}, want {want}')
+    return calls
+
+
 TESTS = [test_wildcard_strings, test_dates, test_pack_efi_time, test_wildcard_bytes,
          test_dispatcher, test_fdt_console, test_pe_loader, test_unix_to_dos,
          test_efi_unix, test_rtc_pl031, test_pcie_math, test_uart_types,
-         test_spcr]
+         test_spcr, test_firmware_keys]
 
 
 def run_test(build, nm, test):
