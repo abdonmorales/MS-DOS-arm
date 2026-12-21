@@ -6,6 +6,16 @@ All notable changes to ARM DOS are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Sound (`src/sound.S`): one PC-speaker-style voice with a background note
+  queue, kernel call `E5h`. It plays through virtio-sound on QEMU `virt`
+  (QEMU 8.2 or later) and, unverified on hardware, the headphone jack of the
+  Raspberry Pi 3A+, 3B, 3B+ and 4B in native mode. The bell character rings, and
+  ARM BASIC has `BEEP`, `SOUND` and `PLAY`. `tools/run.py` adds the sound
+  device when the host can play it (`--sound`). `make sound-test` records
+  and measures the notes.
+
 ## [0.2.0-preview] - 2026-12-06
 
 A preview release: everything new here is tested in QEMU and unit tests

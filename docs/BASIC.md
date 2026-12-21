@@ -101,8 +101,8 @@ A number may be written `=name;` to take it from a numeric variable
 `O4 L4 T120 MN MF`; they carry over between `PLAY` statements until `RUN`,
 `NEW`, `CLEAR` or `LOAD`.
 
-In the foreground `SOUND` waits for earlier notes to finish and then
-starts; after `PLAY "MB"` it only queues, as `PLAY` does, waiting while the
+In the foreground `SOUND` waits until at most one earlier note is still
+playing, then follows it without a gap, and the program goes on; after `PLAY "MB"` it only queues, as `PLAY` does, waiting while the
 queue (64 entries; a note with its gap takes two) is full. Ctrl-C ends any
 wait. An error, `Break`, `STOP`, `NEW`, `RUN` and `SYSTEM` stop the sound;
 a program that ends normally leaves background music playing. Without a

@@ -34,7 +34,7 @@ descriptor's service pointer with `blr` and returns from its entry point.
   to the kernel's limit, buffers with their length, FCBs, DTAs, IOCTL
   buffers, `E0h` sector buffers, `E1h` frame buffers up to one 1514-byte
   frame, `E3h` 16- or 32-byte records, `E4h` device names and paths and
-  the 64-byte queue entry buffer; `E2h` takes none). A pointer the program could not use itself ends the program
+  the 64-byte queue entry buffer; `E2h` and `E5h` take none). A pointer the program could not use itself ends the program
   with `Protection fault: invalid pointer passed to DOS function NNh`
   (termination type 2).
 - Results that pointed into the kernel are copies in the process block:
@@ -102,7 +102,7 @@ registers allowed by AAPCS64. All structures are little endian.
 
 Every number from `00h` to `6Ch` is dispatched (DISPATCH.ASM's table, in
 [src/dispatch.S](src/dispatch.S)), plus the ARM DOS extensions `E0h` to
-`E4h`; other numbers above `6Ch` return error 1. A
+`E5h`; other numbers above `6Ch` return error 1. A
 failing call (`x1=1`) is recorded for `59h`. `tools/unit.py` checks that the
 binary's table matches this list.
 
@@ -197,6 +197,7 @@ binary's table matches this list.
 | `E2h` | `x0` subfunction 0 | ARM DOS extension: screen information (below) |
 | `E3h` | `x0` subfunction 0–5 | ARM DOS extension: MODE device settings (below) |
 | `E4h` | `x0` subfunction 0–5 | ARM DOS extension: PRINT spooler (below) |
+| `E5h` | `x0` subfunction 0–3 | ARM DOS extension: sound (below) |
 
 Date and time (`src/clock.S`): the clock is loaded from the real-time clock at
 boot, and `2Bh`/`2Dh` (so also `DATE`, `TIME` and `CLOCK$` writes) store it
@@ -269,6 +270,29 @@ to COM1 PRN output goes straight to the serial UART (not the screen or a
 CON driver) ahead of any PRN driver; rerouted to COM2–COM4 it is not taken
 (a write returns 0 bytes).
 Errors: 1 bad subfunction, 87 a value outside these sets.
+
+### Sound (E5h, ARM DOS extension)
+
+One square-wave voice, the PC speaker's job, fed from a queue of notes that
+plays in the background ([src/sound.S](src/sound.S)). ARM BASIC's `BEEP`,
+`SOUND` and `PLAY` are the users.
+
+| `x0` | Arguments | Result |
+| --- | --- | --- |
+| 0 | None | `x0` what plays it: 0 nothing, 1 virtio-sound, 2 Raspberry Pi headphone jack; `x2` queue size (64) |
+| 1 | `x1` frequency in Hz (0 or above 20000: silence), `x2` milliseconds, 1–4194304 | Queues a note and returns at once |
+| 2 | None | Empties the queue and silences the voice |
+| 3 | None | `x0` notes not finished (waiting, plus the current one), `x2` 1 while anything may still be heard |
+
+Errors: 1 bad subfunction, 87 a frequency of 1–19 Hz or a bad duration,
+170 the queue is full (try again). Without a sound device notes still take
+their time, silently. Status can drop to 0 up to 60 ms before the last note
+has been heard, so notes queued then follow without a gap. Notes outlive the
+program that queued them, except one ended by Ctrl-C. Writing 07h to the
+console queues an 800 Hz, 200 ms beep; it is also sent to the terminal
+unless virtio-sound plays it. Where there is no timer tick (firmware mode,
+the Raspberry Pi) the queue advances only at DOS calls and while the console
+waits for a key.
 
 ### PRINT spooler (E4h, ARM DOS extension)
 

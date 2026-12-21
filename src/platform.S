@@ -18,6 +18,9 @@
 
 // w0 = byte.
 plat_putc:
+    cmp w0, #7                  // BEL: the speaker (src/sound.S)
+    b.eq snd_putc_bell
+plat_putc_raw:
     adrp x1, platform_native
     ldr x1, [x1, :lo12:platform_native]
     cbz x1, 2f
@@ -635,6 +638,7 @@ plat_rom_native:
     cbnz x0, plat_fail
 12:
     bl vnet_probe               // virtio-net, if any (src/vnet.S)
+    bl snd_probe                // virtio-sound, if any (src/sound.S)
 14:
     address x0, dbg_msg_ebs     // the last line through the firmware console
     bl dbg_mark
@@ -703,6 +707,7 @@ plat_rom_native:
     bl clock_init
 6:
     bl vnet_init                // failure only means no network
+    bl snd_init                 // or no sound
     bl irq_init                 // timer tick and console interrupts
     mov x0, #0
     leave
@@ -710,6 +715,7 @@ plat_rom_native:
     cmp x2, #2                  // ROM disk: nothing to restart
     b.ne 51f
     bl vnet_init                // a ROM build on a PCI board may have a NIC
+    bl snd_init                 // or a sound device
     mov x0, #0
     leave
 51:
@@ -739,6 +745,15 @@ plat_rom_native:
 plat_fail:
     address x0, dbg_msg_fw_mode
     bl dbg_mark
+    // The firmware has no use for a sound card, so on QEMU virt (the live
+    // CD, say) it is ours in this mode too.
+    ldv x0, plat_qemu_virt
+    cbz x0, 1f
+    ldv x0, snd_mem
+    cbnz x0, 1f
+    bl snd_probe
+    bl snd_init
+1:
     mov x0, #1
     leave
 

@@ -7,7 +7,7 @@ everything works) or on the bare metal through the Asahi Linux boot chain
 
 | Way | Mode | Status |
 | --- | --- | --- |
-| QEMU with HVF (`tools/run.py`) | Full native: PL011 console, virtio disks, network, ramfb screen | Same machine as the CI's QEMU `virt` tests; HVF acceleration itself is not run in CI |
+| QEMU with HVF (`tools/run.py`) | Full native: PL011 console, virtio disks, network, ramfb screen, sound | Same machine as the CI's QEMU `virt` tests; HVF acceleration itself is not run in CI |
 | UTM, QEMU backend | Full native (same `virt` machine) | Not tested, configuration below |
 | UTM, Apple Virtualization backend; tart; VirtualBuddy | Firmware mode | Not tested |
 | VMware Fusion 13+ | Firmware mode (EFI console and disks) | Not tested |
@@ -29,7 +29,8 @@ python3 tools/run.py --iso latest --disk armdos-disk.img
 On an Apple Silicon Mac `run.py` uses `-accel hvf -cpu host` automatically
 (`--accel tcg` to compare without it, `--print` to see the command). Add
 `--screen` for a ramfb window next to the serial console in the terminal.
-QEMU 8.0 or later is recommended; any M1 to M4 Mac works, because ARM DOS
+QEMU 8.2 or later is recommended (sound needs it; `--sound off` turns
+sound off); any M1 to M4 Mac works, because ARM DOS
 uses 4 KiB pages and less than 4 GiB of memory.
 
 ## UTM
@@ -47,6 +48,8 @@ run natively there:
    - **Display**: choose **ramfb** to keep the screen after ARM DOS leaves
      the firmware (`virtio-gpu` has no linear framebuffer that ARM DOS can
      take over; the console then continues only on the serial port).
+   - **Sound**: choose **virtio-sound-pci**; the Intel HDA cards have no
+     driver.
    - **Serial**: add a serial device in **Built-in Terminal** mode. That is
      the native console.
 4. Start the VM. Run `INSTALL` to put ARM DOS on the disk, then remove the

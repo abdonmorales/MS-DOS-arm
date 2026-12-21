@@ -1284,6 +1284,7 @@ selftest_saved_cwd: .skip 256
 .include "src/sdhci.S"
 .include "src/rpi.S"
 .include "src/vnet.S"
+.include "src/sound.S"
 .include "src/usb.S"
 .include "src/xhci.S"
 .include "src/bcm2711_pcie.S"

@@ -1040,16 +1040,18 @@ sd_rw:
 // The VideoCore reads the buffer through its uncached alias (C0000000h),
 // so it is cleaned before and invalidated after. Uses x0-x9.
 sd_mbox_clock:
+    movz w3, #0x0002
+    movk w3, #0x0003, lsl #16   // tag: GET_CLOCK_RATE
+// The same with w3 = any tag of up to two value words; x0 = the second.
+sd_mbox_query:
     stp x29, x30, [sp, #-16]!
     mov x29, sp
     mov x8, x0
     mov x9, x1
+    str w3, [x9, #8]
     mov w3, #32
     str w3, [x9]                // buffer size
     str wzr, [x9, #4]           // request
-    movz w3, #0x0002
-    movk w3, #0x0003, lsl #16   // tag: GET_CLOCK_RATE
-    str w3, [x9, #8]
     mov w3, #8
     str w3, [x9, #12]           // value buffer bytes
     str wzr, [x9, #16]          // request code

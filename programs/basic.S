@@ -3035,7 +3035,8 @@ stmt_sound:
     csinc x20, x20, xzr, ne
     gld x9, play_bg
     cbnz x9, 2f
-    bl sound_wait               // foreground: after the previous notes
+    mov x0, #1                  // foreground: wait until only one note is
+    bl sound_wait               // left, so this one follows it seamlessly
 2:
     mov x0, x19
     mov x1, x20
@@ -3080,17 +3081,21 @@ sound_queue:
     ldp x19, x20, [sp], #16
     unframe
 
-// Until every queued note has finished.
+// Until at most x0 queued notes have not finished.
 sound_wait:
     frame
+    str x19, [sp, #-16]!
+    mov x19, x0
 1:
     mov x0, #3
     dos 0xe5
     cbnz x1, 9f
-    cbz x0, 9f
+    cmp x0, x19
+    b.ls 9f
     bl sound_poll
     b 1b
 9:
+    ldr x19, [sp], #16
     unframe
 
 // Silences and empties the queue, if BASIC has queued anything.
@@ -3253,6 +3258,7 @@ play_string:
 8:
     gld x9, play_bg
     cbnz x9, 9f
+    mov x0, #0
     bl sound_wait
 9:
     bleave

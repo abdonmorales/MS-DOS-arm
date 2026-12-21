@@ -200,6 +200,7 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `make pi-test` | The Pi SD-card (SDHCI) and UART drivers, bare metal on QEMU `raspi3b`, plus the driver's ADMA2/SDMA paths on QEMU `xlnx-zcu102` |
 | `make pi4-test` | The same driver on the Pi 4's EMMC2 on QEMU `raspi4b`; needs QEMU 9.0 or later (`QEMU_PI4=/path/to/qemu-system-aarch64`, default `.qemu/build/`), otherwise prints SKIP |
 | `make net-test` | virtio-net, the E1h packet driver and `TFTP.EXE` on QEMU user networking: GET from slirp's TFTP server (100 KiB, checked by hash), PUT, netascii and lost/duplicate packets against a small server in the test |
+| `make sound-test` | virtio-sound: QEMU records the bell and ARM BASIC's `BEEP`, `SOUND` and `PLAY` into a WAV file, and the pitch and length of every note are measured (needs QEMU 8.2 or later) |
 | `make usb-test` | The USB host stack: QEMU `virt` with `qemu-xhci`, a USB keyboard typed into through the QEMU monitor's `sendkey` and a USB disk read and written as a drive letter (checked with `fsck.fat` and mtools), again behind a `usb-hub`; then the Pi 3 DWC2 driver bare metal on `raspi3b` |
 | `make fb-test` | The framebuffer console: QEMU `virt` with `ramfb` and the Pi mailbox framebuffer on `raspi3b`, screens read back with `screendump` and decoded against the font |
 | `make iso-test` | Live boot as CD and USB stick, `INSTALL` to blank disks, a boot of the installed disk, and a reproducible ISO |
@@ -465,6 +466,16 @@ environment variables `IP`, `NETMASK` and `GATEWAY` (defaults suit QEMU's
 `-netdev user,id=n0,tftp=DIR -device virtio-net-pci,netdev=n0` to QEMU and
 `TFTP -i 10.0.2.2 GET FILE` fetches `DIR/FILE`; QEMU's built-in server is
 read-only and binary only. Firmware mode has no network.
+
+Sound: `src/sound.S` plays one square-wave voice, like the PC speaker, from
+a background queue of notes (call E5h, [ABI](ABI.md)): the bell character
+and ARM BASIC's `BEEP`, `SOUND` and `PLAY` ([docs/BASIC.md](docs/BASIC.md)).
+On QEMU `virt` it drives a virtio-sound device, which `tools/run.py` adds
+when QEMU (8.2 or later) and the host can play it; by hand, add
+`-audiodev coreaudio,id=snd0 -device virtio-sound-pci,audiodev=snd0` on a
+Mac. In native mode on a Raspberry Pi 3A+, 3B, 3B+ or 4B it uses the headphone
+jack; that has not been verified on a board. Elsewhere notes take their time
+silently.
 
 USB (native mode only, polled): `src/xhci.S` drives a PCI xHCI controller
 (class 0C0330h, found through the same ECAM), `src/dwc2.S` the Raspberry Pi
