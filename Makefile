@@ -133,7 +133,7 @@ $(BUILD)/fbtest.bin: tests/pi/fbtest.S tests/pi/link.ld src/fbcon.S src/font8x16
 $(BUILD)/COUNTRY.SYS: data/country/MKCNTRY.ASM data/country/MKCNTRY.INC data/country/COPYRIGH.INC tools/mkcntry.py | $(BUILD)
 	$(PYTHON) tools/mkcntry.py $< $@
 
-$(BUILD)/%.o: programs/%.S programs/lib.inc programs/fatlib.inc programs/cds.inc programs/sysxfer.inc programs/diskdrv.inc programs/backup.inc | $(BUILD)
+$(BUILD)/%.o: programs/%.S $(wildcard programs/*.inc) | $(BUILD)
 	$(AS) -march=armv8-a -g -I programs -o $@ $<
 
 $(BUILD)/%.o: drivers/%.S drivers/ramdisk.inc | $(BUILD)
