@@ -10,7 +10,7 @@ SOURCES := $(wildcard src/*.S)
 FIXTURES := $(wildcard fixtures/*)
 
 .SECONDARY:
-.PHONY: all payloads image pi-image unit smoke smoke-firmware smoke-el2 check validate snapshot fat-test pi-test usb-test fb-test net-test iso iso-test rom-generic rom-pi rom-test sdk sdk-test pi4-test clean
+.PHONY: all payloads image pi-image unit smoke smoke-firmware smoke-el2 check validate snapshot fat-test pi-test usb-test fb-test net-test util-test util-test-files util-test-disk iso iso-test rom-generic rom-pi rom-test sdk sdk-test pi4-test clean
 all: $(BUILD)/BOOTAA64.EFI payloads
 image: $(BUILD)/msdos-arm64.img
 iso: $(BUILD)/armdos.iso
@@ -81,6 +81,21 @@ PAYLOADS := $(foreach p,$(PROGRAM_NAMES),$(BUILD)/$(call upper,$(p)).EXE) \
 # After PAYLOADS is set: a rule's prerequisites expand when it is read.
 payloads: $(PAYLOADS)
 
+# The utilities from MS-DOS 5 and 6. The two halves can run side by side.
+util-test: util-test-files util-test-disk
+
+util-test-files: image
+	set -e; for mode in native firmware; do \
+		$(PYTHON) tools/filetools_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --mode $$mode; \
+		$(PYTHON) tools/edit_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --mode $$mode; \
+		$(PYTHON) tools/doskey_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --mode $$mode; \
+	done
+
+util-test-disk: image
+	set -e; for mode in native firmware; do \
+		$(PYTHON) tools/disktools_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --mode $$mode; \
+	done
+
 # The USB host stack on QEMU virt: xHCI, a keyboard driven through the QEMU
 # monitor, a USB disk read and written (checked with mtools), and a hub.
 # Then the Pi 3 DWC2 driver bare metal on QEMU raspi3b (behind QEMU's hub).
@@ -133,7 +148,7 @@ $(BUILD)/fbtest.bin: tests/pi/fbtest.S tests/pi/link.ld src/fbcon.S src/font8x16
 $(BUILD)/COUNTRY.SYS: data/country/MKCNTRY.ASM data/country/MKCNTRY.INC data/country/COPYRIGH.INC tools/mkcntry.py | $(BUILD)
 	$(PYTHON) tools/mkcntry.py $< $@
 
-$(BUILD)/%.o: programs/%.S programs/lib.inc programs/fatlib.inc programs/cds.inc programs/sysxfer.inc programs/diskdrv.inc programs/backup.inc | $(BUILD)
+$(BUILD)/%.o: programs/%.S $(wildcard programs/*.inc) | $(BUILD)
 	$(AS) -march=armv8-a -g -I programs -o $@ $<
 
 $(BUILD)/%.o: drivers/%.S drivers/ramdisk.inc | $(BUILD)
