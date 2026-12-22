@@ -6,6 +6,43 @@ All notable changes to ARM DOS are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0-preview] - 2026-12-22
+
+A preview release, tested in QEMU and with unit tests. It was also tried by
+hand in QEMU 11.2 on an Apple M4 Mac mini, sound included. ARM DOS has still
+not been verified running directly on a physical board or Mac.
+
+### Added
+
+- Sound (`src/sound.S`): one PC-speaker-style voice with a background note
+  queue, kernel call `E5h`. It plays through virtio-sound on QEMU `virt`
+  (QEMU 8.2 or later) and, unverified on hardware, the headphone jack of the
+  Raspberry Pi 3A+, 3B, 3B+ and 4B in native mode. The bell character rings, and
+  ARM BASIC has `BEEP`, `SOUND` and `PLAY`. `tools/run.py` adds the sound
+  device when the host can play it (`--sound`). `make sound-test` records
+  and measures the notes.
+- `DOSSHELL`: a full-screen file manager and program launcher in the manner
+  of the MS-DOS 5.0/6.x Shell, with a program list in `DOSSHELL.INI`
+  (`make shell-test`). No task swapping or mouse.
+- Kernel extension `E6h` runs a COMMAND line for a program (`ABI.md`).
+- Firmware mode delivers cursor, editing and function keys as the VT220
+  sequences the native USB keyboard sends, and ESC as 1Bh; both were dropped.
+- Utilities from MS-DOS 5 and 6: `EDIT` (full-screen editor), `MOVE`,
+  `DELTREE`, `CHOICE`, `UNDELETE`, `SCANDISK`, `DEFRAG` and `DOSKEY`
+  (`make util-test`).
+- Command-line editing in the kernel (`src/lineedit.S`): cursor keys, Home,
+  End, Ins, Del and Esc in every line typed, and a command history and
+  macros at the prompt (extension `E7h`).
+
+### Fixed
+
+- ARM DOS no longer hangs at startup in native mode with newer EDK2 firmware
+  (edk2-stable202608, as in Homebrew's QEMU 11.2), which flushes FAT volumes
+  when the kernel leaves the firmware.
+- Cursor and function keys no longer type `[A` and the like into a line.
+- Releases attach `ARMDOS.EFI` on its own, as the Apple Silicon guide says,
+  and no longer carry test programs or intermediate ROM disks.
+
 ## [0.2.0-preview] - 2026-12-06
 
 A preview release: everything new here is tested in QEMU and unit tests
@@ -146,6 +183,7 @@ The first ARM DOS release: MS-DOS 4.0 re-implemented in AArch64 assembly.
   only the MS-DOS 4.0 country tables (`data/country/`) remain. The sources
   stay available in Microsoft's upstream repository.
 
-[Unreleased]: https://github.com/abdonmorales/MS-DOS-arm/compare/v0.2.0-preview...HEAD
+[Unreleased]: https://github.com/abdonmorales/MS-DOS-arm/compare/v0.3.0-preview...HEAD
+[0.3.0-preview]: https://github.com/abdonmorales/MS-DOS-arm/releases/tag/v0.3.0-preview
 [0.2.0-preview]: https://github.com/abdonmorales/MS-DOS-arm/releases/tag/v0.2.0-preview
 [0.1.0]: https://github.com/abdonmorales/MS-DOS-arm/releases/tag/v0.1.0

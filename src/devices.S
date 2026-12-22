@@ -357,12 +357,16 @@ dev_write_printer:
     bl prn_write
     b dev_write_return
 dev_write_console:
+    address x22, putc
+    address x9, putc_raw
+    cmp x21, #DEV_AUX           // no bell there: 07h is data
+    csel x22, x9, x22, eq
     mov x21, #0
 1:
     cmp x21, x20
     b.hs 2f
     ldrb w0, [x19, x21]
-    bl putc
+    blr x22
     add x21, x21, #1
     b 1b
 2:

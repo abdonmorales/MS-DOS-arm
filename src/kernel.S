@@ -121,9 +121,12 @@ shell_loop:
     bl shell_prompt
     address x0, command_buffer
     mov x1, #255
-    bl read_line
+    mov x2, #RL_PROMPT
+    bl read_line_mode
+    address x0, command_buffer
+    bl hist_add
     address x0, command_buffer  // % expansion is for batch files only
-    bl shell_execute
+    bl shell_run_typed
     address x0, shell_exit_requested
     ldr x0, [x0]
     cbz x0, shell_loop
@@ -143,6 +146,7 @@ efi_return:
     cbz x1, 1f
     b plat_shutdown             // firmware is gone: power off instead
 1:
+    bl snd_shutdown
     mov x0, x19
     ldp x21, x22, [sp], #16
     ldp x19, x20, [sp], #16
@@ -685,13 +689,21 @@ fs_return:
 // w0 = byte. A DEVICE= driver that took over CON (ANSI.SYS) sees every
 // console byte; its own output goes straight to the UART (see con_busy).
 putc:
-    address x9, dev_objects
-    ldr x9, [x9, #DEV_DRV_WRITE]
-    cbz x9, plat_putc
+    cmp w0, #7                  // BEL: the speaker (src/sound.S)
+    b.eq snd_putc_bell
+putc_raw:                       // the same for AUX, where 07h is data
     address x10, con_busy
     ldr x11, [x10]
     cbnz x11, plat_putc
     frame
+    bl con_track
+    address x9, dev_objects
+    ldr x9, [x9, #DEV_DRV_WRITE]
+    cbnz x9, 1f
+    ldp x29, x30, [sp], #16
+    b plat_putc
+1:
+    address x10, con_busy
     sub sp, sp, #16
     mov x11, #1
     str x11, [x10]
@@ -773,79 +785,6 @@ read_key_return:
     add sp, sp, #32
     ldp x19, x20, [sp], #16
     unframe
-read_line:
-    frame
-    stp x19, x20, [sp, #-16]!
-    stp x21, x22, [sp, #-16]!
-    mov x19, x0
-    mov x20, x1
-    mov x21, #0
-    mov x22, #0
-1:
-    bl read_key
-    cmp w0, #26
-    b.eq read_line_eof
-    cmp w0, #3
-    b.eq read_line_cancel
-    cmp w0, #13
-    b.eq 4f
-    cmp w0, #10
-    b.eq 4f
-    cmp w0, #8
-    b.eq 3f
-    cmp w0, #127
-    b.eq 3f
-    cmp w0, #32
-    b.lo 1b
-    cmp w0, #126
-    b.hi 1b
-    cmp x21, x20
-    b.hs 1b
-    strb w0, [x19, x21]
-    add x21, x21, #1
-    bl stdout_putc
-    b 1b
-read_line_eof:
-    address x9, read_line_dos
-    ldrb w9, [x9]
-    cbnz w9, 6f
-    mov x22, #1
-    b 4f
-6:                                  // 0Ah keeps ^Z as a character and shows it
-    cmp x21, x20
-    b.hs 1b
-    mov w0, #26
-    strb w0, [x19, x21]
-    add x21, x21, #1
-    address x0, ctrl_z_mark
-    bl puts
-    b 1b
-read_line_cancel:               // ^C discards the line, as COMMAND does
-    address x0, ctrl_c_mark
-    bl puts
-    mov x21, #0
-3:
-    cbz x21, 1b
-    sub x21, x21, #1
-    address x0, erase_char
-    bl puts
-    b 1b
-4:
-    strb wzr, [x19, x21]
-    address x0, newline
-    address x9, read_line_dos       // 0Ah echoes only the carriage return
-    ldrb w10, [x9]
-    strb wzr, [x9]
-    cbz w10, 5f
-    address x0, carriage_return
-5:
-    bl puts
-    mov x0, x21
-    mov x2, x22
-    ldp x21, x22, [sp], #16
-    ldp x19, x20, [sp], #16
-    unframe
-
 split_command:
 1:
     ldrb w1, [x0]
@@ -1284,6 +1223,7 @@ selftest_saved_cwd: .skip 256
 .include "src/sdhci.S"
 .include "src/rpi.S"
 .include "src/vnet.S"
+.include "src/sound.S"
 .include "src/usb.S"
 .include "src/xhci.S"
 .include "src/bcm2711_pcie.S"
@@ -1299,6 +1239,7 @@ selftest_saved_cwd: .skip 256
 .include "src/memory.S"
 .include "src/process.S"
 .include "src/console.S"
+.include "src/lineedit.S"
 .include "src/batch.S"
 .include "src/redirect.S"
 .include "src/clock.S"

@@ -63,11 +63,30 @@ jobs:
       - run: make smoke FIRMWARE="$FIRMWARE"
       # virtio-net, the E1h packet driver and TFTP.EXE on QEMU user networking.
       - run: make net-test FIRMWARE="$FIRMWARE"
+      # virtio-sound: the notes QEMU records are measured.
+      - run: make sound-test FIRMWARE="$FIRMWARE"
+      # DOSSHELL.EXE by keystrokes, native and firmware modes.
+      - run: make shell-test FIRMWARE="$FIRMWARE"
       - name: Upload build logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: logs-smoke
+          path: build/*.log
+          if-no-files-found: ignore
+
+  util-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: make util-test FIRMWARE="$FIRMWARE"
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-util-test
           path: build/*.log
           if-no-files-found: ignore
 

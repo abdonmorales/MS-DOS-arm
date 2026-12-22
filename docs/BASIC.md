@@ -4,7 +4,7 @@ ARM BASIC (`BASIC.EXE`, source `programs/basic.S`) is a BASIC interpreter
 for ARM DOS in the style of the Microsoft BASICs that came with MS-DOS. It
 is new code written in AArch64 assembly, not a port of GW-BASIC, and it
 covers a deliberately small subset: 64-bit integers and strings, no
-floating point, no files, no graphics or sound.
+floating point, no files and no graphics.
 
 ## Starting and leaving
 
@@ -74,6 +74,43 @@ variable names may be typed in either case; they are stored in upper case.
 | `RANDOMIZE` | Seeds `RND` from the clock |
 | `CLS` | Clear the screen |
 | `CLEAR` | Clear all variables and arrays |
+| `BEEP` | A short tone (800 Hz, a quarter of a second) |
+| `SOUND freq, duration` | A tone of 37 to 32767 Hz (above 20000 is silent) for 0 to 65535 ticks of 1/18.2 s; duration 0 stops the sound |
+| `PLAY string$` | Play music written in the macro language below |
+
+## Sound
+
+`PLAY` takes a string of these commands, in either case; blanks and `;`
+are ignored. Anything else is `Illegal function call` (notes before the
+mistake may already be queued).
+
+| Command | Meaning |
+| --- | --- |
+| `A` to `G` | A note in the current octave; `#` or `+` sharpens, `-` flattens; then an optional length 1-64 and dots |
+| `On`, `>`, `<` | Octave 0-6, one up, one down. `O2 A` is 440 Hz |
+| `Nn` | Note number 0-84 (1 is `O0 C`, 0 a rest) |
+| `Ln` | Length of the following notes, 1 (whole) to 64 |
+| `Pn` | Rest of length 1-64 |
+| `.` | After a note or rest: half as long again (repeatable) |
+| `Tn` | Tempo, 32-255 quarter notes a minute |
+| `MN`, `ML`, `MS` | A note sounds for 7/8, all, or 3/4 of its length |
+| `MF`, `MB` | Foreground (`PLAY` waits for the music) or background |
+
+A number may be written `=name;` to take it from a numeric variable
+(`PLAY "T=T;CDE"`). The `X name$;` form is not provided. The defaults are
+`O4 L4 T120 MN MF`; they carry over between `PLAY` statements until `RUN`,
+`NEW`, `CLEAR` or `LOAD`.
+
+In the foreground `SOUND` waits until at most one earlier note is still
+playing, then follows it without a gap, and the program goes on; after `PLAY "MB"` it only queues, as `PLAY` does, waiting while the
+queue (64 entries; a note with its gap takes two) is full. Ctrl-C ends any
+wait. An error, `Break`, `STOP`, `NEW`, `RUN` and `SYSTEM` stop the sound;
+a program that ends normally leaves background music playing. Without a
+sound device the timing is the same but silent; on a kernel without the
+sound call the three statements do nothing.
+
+`BEEP`, `SOUND` and `PLAY` followed by `=` (or a longer name followed by
+`=` or `(`, such as `PLAYER = 1`) are still ordinary variables.
 
 ## Functions
 
@@ -139,7 +176,7 @@ name or disk error, Break, Overflow and Line buffer overflow.
 Not provided: floating point and the `!`, `#` and `%` type suffixes,
 multi-dimensional arrays, `DEF FN`, `PRINT USING`, file I/O (`OPEN`,
 `PRINT #` and so on), `INKEY$`, `EDIT`, `AUTO`, `RENUM`, `DELETE`, `TRON`,
-graphics, sound and machine-level access (`PEEK`, `POKE`, `CALL`, `USR`).
+graphics, `PLAY(n)`, `ON PLAY`, `PLAY`'s `X name$;` form and machine-level access (`PEEK`, `POKE`, `CALL`, `USR`).
 `RND(n)` returns an integer from 1 to n instead of a fraction, `INSTR` takes
 two arguments (no start position) and `VAL` reads decimal only. Programs
 are saved as text, never in the tokenized format.

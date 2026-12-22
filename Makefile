@@ -10,7 +10,7 @@ SOURCES := $(wildcard src/*.S)
 FIXTURES := $(wildcard fixtures/*)
 
 .SECONDARY:
-.PHONY: all payloads image pi-image unit smoke smoke-firmware smoke-el2 check validate snapshot fat-test pi-test usb-test fb-test net-test iso iso-test rom-generic rom-pi rom-test sdk sdk-test pi4-test clean
+.PHONY: all payloads image pi-image unit smoke smoke-firmware smoke-el2 check validate snapshot fat-test pi-test usb-test fb-test net-test sound-test util-test util-test-files util-test-disk iso iso-test rom-generic rom-pi rom-test sdk sdk-test pi4-test clean
 all: $(BUILD)/BOOTAA64.EFI payloads
 image: $(BUILD)/msdos-arm64.img
 iso: $(BUILD)/armdos.iso
@@ -28,9 +28,21 @@ smoke: image
 smoke-firmware: image
 	$(PYTHON) tools/smoke.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --mode firmware --log $(BUILD)/smoke-firmware.log
 
+# DOSSHELL.EXE through a VT100 screen model, in both platform modes.
+.PHONY: shell-test
+shell-test: image
+	$(PYTHON) tools/shell_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --log $(BUILD)/shell-test.log
+	$(PYTHON) tools/shell_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --mode firmware --log $(BUILD)/shell-test-firmware.log
+
 # virtio-net, the E1h packet driver and TFTP.EXE on QEMU user networking.
 net-test: image
 	$(PYTHON) tools/net_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --log $(BUILD)/net-test.log
+
+# virtio-sound: what BASIC and the bell play is recorded by QEMU and the
+# notes are measured. Needs QEMU 8.2 or later.
+sound-test: image
+	$(PYTHON) tools/sound_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --log $(BUILD)/sound-test.log
+
 # Native mode entered at EL2 (as on a Raspberry Pi): the kernel drops to EL1.
 smoke-el2: image
 	$(PYTHON) tools/smoke.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --el2 --log $(BUILD)/smoke-el2.log
@@ -80,6 +92,21 @@ PAYLOADS := $(foreach p,$(PROGRAM_NAMES),$(BUILD)/$(call upper,$(p)).EXE) \
 	$(foreach p,$(DRIVER_NAMES),$(BUILD)/$(call upper,$(p)).SYS) $(BUILD)/COUNTRY.SYS
 # After PAYLOADS is set: a rule's prerequisites expand when it is read.
 payloads: $(PAYLOADS)
+
+# The utilities from MS-DOS 5 and 6. The two halves can run side by side.
+util-test: util-test-files util-test-disk
+
+util-test-files: image
+	set -e; for mode in native firmware; do \
+		$(PYTHON) tools/filetools_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --mode $$mode; \
+		$(PYTHON) tools/edit_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --mode $$mode; \
+		$(PYTHON) tools/doskey_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --mode $$mode; \
+	done
+
+util-test-disk: image
+	set -e; for mode in native firmware; do \
+		$(PYTHON) tools/disktools_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --mode $$mode; \
+	done
 
 # The USB host stack on QEMU virt: xHCI, a keyboard driven through the QEMU
 # monitor, a USB disk read and written (checked with mtools), and a hub.
@@ -133,7 +160,7 @@ $(BUILD)/fbtest.bin: tests/pi/fbtest.S tests/pi/link.ld src/fbcon.S src/font8x16
 $(BUILD)/COUNTRY.SYS: data/country/MKCNTRY.ASM data/country/MKCNTRY.INC data/country/COPYRIGH.INC tools/mkcntry.py | $(BUILD)
 	$(PYTHON) tools/mkcntry.py $< $@
 
-$(BUILD)/%.o: programs/%.S programs/lib.inc programs/fatlib.inc programs/cds.inc programs/sysxfer.inc programs/diskdrv.inc programs/backup.inc | $(BUILD)
+$(BUILD)/%.o: programs/%.S $(wildcard programs/*.inc) | $(BUILD)
 	$(AS) -march=armv8-a -g -I programs -o $@ $<
 
 $(BUILD)/%.o: drivers/%.S drivers/ramdisk.inc | $(BUILD)

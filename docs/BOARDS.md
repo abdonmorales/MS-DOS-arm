@@ -39,12 +39,12 @@ has been verified on real hardware yet; reports are welcome.
 
 | Board / device | Firmware to use | What works | Tested |
 | --- | --- | --- | --- |
-| QEMU `virt` (Linux, Windows, macOS hosts) | EDK2 (`QEMU_EFI.fd`) or U-Boot | Full native mode, ISO, installer, network, USB, screen | QEMU |
+| QEMU `virt` (Linux, Windows, macOS hosts) | EDK2 (`QEMU_EFI.fd`) or U-Boot | Full native mode, ISO, installer, network, USB, screen, sound (virtio-sound) | QEMU |
 | Apple Silicon Mac, as a VM | see [APPLE-SILICON.md](APPLE-SILICON.md) | Full native mode under QEMU/HVF and UTM (QEMU backend); firmware mode elsewhere | QEMU (TCG); HVF not in CI |
 | Apple Silicon Mac, bare metal | Asahi's m1n1 + U-Boot | Firmware mode (screen, U-Boot's keyboard and storage) | No |
-| Raspberry Pi 3B / 3B+ / CM3 | [pftf RPi3](https://github.com/pftf/RPi3) (`make pi-image`, `make rom-pi`) | Firmware mode; native (UART + SD) with `\NATIVE.ON` | QEMU `raspi3b` (drivers only) |
+| Raspberry Pi 3B / 3B+ / CM3 | [pftf RPi3](https://github.com/pftf/RPi3) (`make pi-image`, `make rom-pi`) | Firmware mode; native (UART + SD, headphone jack sound except CM3) with `\NATIVE.ON` | QEMU `raspi3b` (drivers only) |
 | Raspberry Pi Zero 2 W | the same Pi 3 image (the pftf zip carries its device tree) | Same as the Pi 3: mini UART on GPIO 14/15 | No |
-| Raspberry Pi 4B / 400 / CM4 | [pftf RPi4](https://github.com/pftf/RPi4) (`make rom-pi`) | Firmware mode; native SD (EMMC2) and USB with `\NATIVE.ON` | QEMU `raspi4b` (SD only, QEMU 9+) |
+| Raspberry Pi 4B / 400 / CM4 | [pftf RPi4](https://github.com/pftf/RPi4) (`make rom-pi`) | Firmware mode; native SD (EMMC2), USB and (4B) headphone jack sound with `\NATIVE.ON` | QEMU `raspi4b` (SD only, QEMU 9+) |
 | Raspberry Pi 5 | [rpi5-uefi](https://github.com/worproject/rpi5-uefi) v0.3 (`make rom-pi` builds `armdos-rom-pi5.img`) | Firmware mode (HDMI, USB keyboard); native ROM mode on the PL011 of the dedicated debug-UART connector with `PI_NATIVE=1` (not verified: needs the firmware to describe that UART) | Image contents only |
 | Rockchip RK3588 (Orange Pi 5, Rock 5B, ...) | [edk2-rk3588](https://github.com/edk2-porting/edk2-rk3588) UEFI, or U-Boot | Firmware mode; native ROM mode on the 16550 debug UART (ACPI SPCR or DT) | No |
 | Rockchip RK3399 / RK3566 / RK3568 | U-Boot (EFI) | Firmware mode; native ROM mode on the DesignWare UART | No |

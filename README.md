@@ -196,10 +196,13 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `make unit` | Host-side unit tests in about 6 seconds: kernel routines run in the Unicorn emulator (`pip install unicorn`) against Python references, and the device tree parser against trees built by `dtc` (device-tree-compiler; skipped without it) |
 | `make smoke` | Boots the test image in QEMU and checks about 330 console commands in native mode, then `fsck.fat` on the disk; then a second boot with five more virtio-blk disks (MBR with an extended partition, GPT, corrupt tables, a blank disk) checks `DIR`, `COPY` across drives, `CHKDSK` and a native `INSTALL`, and runs `fsck.fat` on every volume |
 | `make smoke-firmware` | The same checks with ACPI hidden, so the kernel stays in firmware mode |
+| `make shell-test` | `DOSSHELL.EXE` driven by keystrokes through a VT100 screen model, in native and firmware modes; the copies, moves and deletes are then checked on the disk image with mtools and `fsck.fat` |
+| `make util-test` | The MS-DOS 5 and 6 utilities: MOVE, DELTREE, CHOICE, EDIT, DOSKEY and the line editor in native and firmware mode; UNDELETE, SCANDISK and DEFRAG on FAT12/16/32 volumes damaged on purpose, with writes cut off in the middle, checked on the host with `fsck.fat` |
 | `make fat-test` | Stress-tests `src/fat.S` on FAT12/16/32 images under `qemu-aarch64` (needs `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross`, `qemu-user`) |
 | `make pi-test` | The Pi SD-card (SDHCI) and UART drivers, bare metal on QEMU `raspi3b`, plus the driver's ADMA2/SDMA paths on QEMU `xlnx-zcu102` |
 | `make pi4-test` | The same driver on the Pi 4's EMMC2 on QEMU `raspi4b`; needs QEMU 9.0 or later (`QEMU_PI4=/path/to/qemu-system-aarch64`, default `.qemu/build/`), otherwise prints SKIP |
 | `make net-test` | virtio-net, the E1h packet driver and `TFTP.EXE` on QEMU user networking: GET from slirp's TFTP server (100 KiB, checked by hash), PUT, netascii and lost/duplicate packets against a small server in the test |
+| `make sound-test` | virtio-sound: QEMU records the bell and ARM BASIC's `BEEP`, `SOUND` and `PLAY` into a WAV file, and the pitch and length of every note are measured (needs QEMU 8.2 or later) |
 | `make usb-test` | The USB host stack: QEMU `virt` with `qemu-xhci`, a USB keyboard typed into through the QEMU monitor's `sendkey` and a USB disk read and written as a drive letter (checked with `fsck.fat` and mtools), again behind a `usb-hub`; then the Pi 3 DWC2 driver bare metal on `raspi3b` |
 | `make fb-test` | The framebuffer console: QEMU `virt` with `ramfb` and the Pi mailbox framebuffer on `raspi3b`, screens read back with `screendump` and decoded against the font |
 | `make iso-test` | Live boot as CD and USB stick, `INSTALL` to blank disks, a boot of the installed disk, and a reproducible ISO |
@@ -313,10 +316,11 @@ GW-BASIC messages (`Syntax error in 20`).
 native mode and returns to UEFI in firmware mode.
 
 **Utilities** (each a native `NAME.EXE`): `APPEND`, `ASSIGN`, `ATTRIB`,
-`BACKUP`, `CHKDSK`, `COMP`, `DISKCOMP`, `DISKCOPY`, `EDLIN`, `FC`, `FIND`,
-`FORMAT`, `JOIN`, `LABEL`, `MEM`, `MODE`, `MORE`, `PRINT`, `RECOVER`,
-`REPLACE`, `RESTORE`, `SORT`, `SUBST`, `SYS`, `TREE` and `XCOPY`, plus
-`INSTALL` and `BASIC`.
+`BACKUP`, `CHKDSK`, `CHOICE`, `COMP`, `DEFRAG`, `DELTREE`, `DISKCOMP`,
+`DISKCOPY`, `DOSKEY`, `DOSSHELL`, `EDIT`, `EDLIN`, `FC`, `FIND`, `FORMAT`, `JOIN`,
+`LABEL`, `MEM`, `MODE`, `MORE`, `MOVE`, `PRINT`, `RECOVER`, `REPLACE`,
+`RESTORE`, `SCANDISK`, `SORT`, `SUBST`, `SYS`, `TREE`, `UNDELETE` and
+`XCOPY`, plus `INSTALL` and `BASIC`.
 
 **Drivers and `CONFIG.SYS`:** `BREAK`, `BUFFERS`, `COUNTRY`, `DEVICE`,
 `FCBS`, `FILES`, `INSTALL`, `LASTDRIVE`, `REM`, `SHELL` and `STACKS`.
@@ -325,7 +329,7 @@ reassignment over the serial terminal), `RAMDRIVE.SYS` and `VDISK.SYS` (RAM
 disks) and `PRINTER.SYS` (PRN to the serial line). `COUNTRY.SYS` gives
 `COUNTRY=` and `CHCP` the DOS 4.0 countries and code pages.
 
-**Shell features:** quoted paths, drive letters and DOS device names (`CON`,
+**Shell features:** command-line editing, history and macros (`DOSKEY`); quoted paths, drive letters and DOS device names (`CON`,
 `AUX`, `PRN`, `NUL`, `CLOCK$`); `DIR` in the DOS 4.0 layout with `/W` and
 `/P`; wildcard `COPY`, `DEL` and `REN` with rename templates; VFAT long
 names; `<`, `>`, `>>` and pipes; and batch files with `%0`-`%9`, `%NAME%`,
@@ -465,6 +469,16 @@ environment variables `IP`, `NETMASK` and `GATEWAY` (defaults suit QEMU's
 `-netdev user,id=n0,tftp=DIR -device virtio-net-pci,netdev=n0` to QEMU and
 `TFTP -i 10.0.2.2 GET FILE` fetches `DIR/FILE`; QEMU's built-in server is
 read-only and binary only. Firmware mode has no network.
+
+Sound: `src/sound.S` plays one square-wave voice, like the PC speaker, from
+a background queue of notes (call E5h, [ABI](ABI.md)): the bell character
+and ARM BASIC's `BEEP`, `SOUND` and `PLAY` ([docs/BASIC.md](docs/BASIC.md)).
+On QEMU `virt` it drives a virtio-sound device, which `tools/run.py` adds
+when QEMU (8.2 or later) and the host can play it; by hand, add
+`-audiodev coreaudio,id=snd0 -device virtio-sound-pci,audiodev=snd0` on a
+Mac. In native mode on a Raspberry Pi 3A+, 3B, 3B+ or 4B it uses the headphone
+jack; that has not been verified on a board. Elsewhere notes take their time
+silently.
 
 USB (native mode only, polled): `src/xhci.S` drives a PCI xHCI controller
 (class 0C0330h, found through the same ECAM), `src/dwc2.S` the Raspberry Pi

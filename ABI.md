@@ -34,7 +34,8 @@ descriptor's service pointer with `blr` and returns from its entry point.
   to the kernel's limit, buffers with their length, FCBs, DTAs, IOCTL
   buffers, `E0h` sector buffers, `E1h` frame buffers up to one 1514-byte
   frame, `E3h` 16- or 32-byte records, `E4h` device names and paths and
-  the 64-byte queue entry buffer; `E2h` takes none). A pointer the program could not use itself ends the program
+  the 64-byte queue entry buffer, `E7h` macros and the 256-byte buffer;
+  `E2h` and `E5h` take none). A pointer the program could not use itself ends the program
   with `Protection fault: invalid pointer passed to DOS function NNh`
   (termination type 2).
 - Results that pointed into the kernel are copies in the process block:
@@ -50,8 +51,9 @@ define the symbol `__armdos_kernel_access`). It then runs at EL1 as in
 version 2 of this ABI. Only a program started by COMMAND, CONFIG.SYS or
 another kernel-access program gets this mode: a protected program's children
 are always protected, so a program cannot escape by starting one. In ARM DOS
-these use it: APPEND, ASSIGN, BACKUP, CHKDSK, DISKCOMP, DISKCOPY, FORMAT,
-INSTALL (it starts FORMAT), JOIN, LABEL, MEM, RECOVER, RESTORE, SUBST, SYS, DOSTEST. Drivers loaded by
+these use it: APPEND, ASSIGN, BACKUP, CHKDSK, DEFRAG, DISKCOMP, DISKCOPY,
+FORMAT, INSTALL (it starts FORMAT), JOIN, LABEL, MEM, RECOVER, RESTORE,
+SCANDISK, SUBST, SYS, UNDELETE, DOSTEST. Drivers loaded by
 `DEVICE=` always run in the kernel.
 
 Trade-offs: protection is between the kernel and programs, not between
@@ -102,7 +104,7 @@ registers allowed by AAPCS64. All structures are little endian.
 
 Every number from `00h` to `6Ch` is dispatched (DISPATCH.ASM's table, in
 [src/dispatch.S](src/dispatch.S)), plus the ARM DOS extensions `E0h` to
-`E4h`; other numbers above `6Ch` return error 1. A
+`E7h`; other numbers above `6Ch` return error 1. A
 failing call (`x1=1`) is recorded for `59h`. `tools/unit.py` checks that the
 binary's table matches this list.
 
@@ -197,6 +199,9 @@ binary's table matches this list.
 | `E2h` | `x0` subfunction 0 | ARM DOS extension: screen information (below) |
 | `E3h` | `x0` subfunction 0–5 | ARM DOS extension: MODE device settings (below) |
 | `E4h` | `x0` subfunction 0–5 | ARM DOS extension: PRINT spooler (below) |
+| `E5h` | `x0` subfunction 0–3 | ARM DOS extension: sound (below) |
+| `E6h` | `x0` command line | ARM DOS extension: run a COMMAND line (below); `x0` ERRORLEVEL, `x2` 1 if it was `EXIT` |
+| `E7h` | `x0` subfunction 0–6 | ARM DOS extension: command history and macros, for DOSKEY (below) |
 
 Date and time (`src/clock.S`): the clock is loaded from the real-time clock at
 boot, and `2Bh`/`2Dh` (so also `DATE`, `TIME` and `CLOCK$` writes) store it
@@ -269,6 +274,51 @@ to COM1 PRN output goes straight to the serial UART (not the screen or a
 CON driver) ahead of any PRN driver; rerouted to COM2–COM4 it is not taken
 (a write returns 0 bytes).
 Errors: 1 bad subfunction, 87 a value outside these sets.
+
+### Sound (E5h, ARM DOS extension)
+
+One square-wave voice, the PC speaker's job, fed from a queue of notes that
+plays in the background ([src/sound.S](src/sound.S)). ARM BASIC's `BEEP`,
+`SOUND` and `PLAY` are the users.
+
+| `x0` | Arguments | Result |
+| --- | --- | --- |
+| 0 | None | `x0` what plays it: 0 nothing, 1 virtio-sound, 2 Raspberry Pi headphone jack; `x2` queue size (64) |
+| 1 | `x1` frequency in Hz (0 or above 20000: silence), `x2` milliseconds, 1–4194304 | Queues a note and returns at once |
+| 2 | None | Empties the queue and silences the voice |
+| 3 | None | `x0` notes not finished (waiting, plus the current one), `x2` 1 while anything may still be heard |
+
+Errors: 1 bad subfunction, 87 a frequency of 1–19 Hz or a bad duration,
+170 the queue is full (try again). Without a sound device notes still take
+their time, silently. Status can drop to 0 up to 90 ms before the last note
+has been heard, so notes queued then follow without a gap. Notes outlive the
+program that queued them, except one ended by Ctrl-C. Writing 07h to
+CON (not AUX or PRN) queues an 800 Hz, 200 ms beep; it is also sent to the terminal
+unless virtio-sound plays it. Where there is no timer tick (firmware mode,
+the Raspberry Pi) the queue advances only at DOS calls and while the console
+waits for a key.
+
+### Command history and macros (E7h, ARM DOS extension)
+
+What DOS's DOSKEY kept resident ([src/lineedit.S](src/lineedit.S));
+`DOSKEY.EXE` is the user. The history holds the lines typed at the COMMAND
+prompt, macros are run only from there.
+
+| `x0` | Arguments | Result |
+| --- | --- | --- |
+| 0 | None | `x0` 1 while typing replaces text (overstrike), `x2` size of the history buffer, `x3` bytes used, `x4` bytes of macros, `x5` the most they can take |
+| 1 | `x1` 0 insert, 1 overstrike | The mode a line starts with |
+| 2 | None | Forget the history and the macros |
+| 3 | `x1` 256–8192 | Size of the history buffer; the oldest commands go first |
+| 4 | `x1` index (0 the oldest), `x2` 256-byte buffer | The command, `x0` its length (error 18 past the end) |
+| 5 | `x1` index, `x2` 256-byte buffer | The macro as `NAME=text`, `x0` its length (error 18 past the end) |
+| 6 | `x1` `NAME=text`, at most 255 characters | Define or replace a macro; no text removes it. Errors: 2 none to remove, 8 no room, 87 not a macro |
+
+Line input at the keyboard (`0Ah`, `3Fh` from CON, the prompt) is edited with
+the cursor keys, `Home`, `End`, `Ins`, `Del`, Ctrl-Left, Ctrl-Right and Esc;
+the program gets the finished line. Their sequences no longer end up in the
+line; a terminal's cursor report (`ESC [ row ; column R`) still does, without
+the `ESC`. Redirected input is not edited.
 
 ### PRINT spooler (E4h, ARM DOS extension)
 
@@ -377,6 +427,23 @@ capacity of 0, a send length outside 14–1514 or a mode above 6, 21 the device 
 (or broke the queue protocol, after which the driver is off until reboot).
 There is one receiver for the whole system: a program that does not want
 other programs' traffic must tolerate and ignore it.
+### Run a command line (E6h, ARM DOS extension)
+
+What undocumented INT 2Eh did: COMMAND runs the ASCIIZ line at `x0` (at most
+255 characters) as if it had been typed at the prompt: an internal command, a
+program, a batch file, with redirection and pipes. `DOSSHELL.EXE` is the user.
+The caller's standard handles apply, and changes to the current drive,
+directory, environment and `PATH` last, as at the prompt. The line runs
+outside any batch file or `FOR` that started the caller: `ECHO OFF` in it does
+not outlast it, and a batch file it names returns to the caller. `x0` returns
+ERRORLEVEL, `x2` = 1 if the line ran `EXIT` (the caller decides what that
+means; the system does not stop). A name that is not found prints "Bad command
+or file name", as at the prompt, and still returns `x1=0`. Ctrl-C while the
+line runs never ends the calling program. Programs a protected caller starts
+this way are protected, as with `4Bh`, so a program whose users may start
+FORMAT or CHKDSK needs kernel access. Errors: 87 line too long, 8 more than 4
+programs inside this call at once.
+
 ### Screen information (E2h, ARM DOS extension)
 
 Subfunction 0 (`x0` = 0) returns `x0` = 1 when the native kernel draws the
@@ -391,8 +458,12 @@ screen). Other subfunctions fail with error 1.
 any directory and with any extension, as in DOS. Handles 3 and 4 start as AUX
 and PRN. AUX shares the console UART; PRN output is discarded until a printer
 target is selected (`PRINTER.SYS`, or `MODE LPT1=COM1`). `CLOCK$` reads and writes six bytes: u16 days since
-1980-01-01, minutes, hours, hundredths, seconds. Raw console input ignores
-scan-only keys and uses ASCII line editing. Ctrl-C read from the console
+1980-01-01, minutes, hours, hundredths, seconds. Cursor, editing
+and function keys arrive as VT220 sequences (`ESC [ A` up, `B` down, `C`
+right, `D` left, `H` home, `F` end, `2~` insert, `3~` delete, `5~`/`6~` page
+up/down; `ESC O P`–`S` F1–F4, `ESC [ 15~` F5, `17~`–`21~` F6–F10, `23~`, `24~`
+F11, F12) from a serial terminal, a USB keyboard and, in firmware mode, the
+firmware's console alike; the ESC key is a lone 1Bh. Ctrl-C read from the console
 calls vector 23h if set (returning `x0=0` continues); otherwise it ends the
 running program with termination type 1. At the shell prompt it discards the
 line.

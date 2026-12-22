@@ -146,6 +146,27 @@ program_check_r:
     b.ne 1b
     b program_print
 2:
+    cmp w0, #'c'                // "command": E6h from a protected program
+    b.ne 2f
+    address x0, command_text
+    mov w8, #0xe6
+    blr x19
+    cbnz x1, program_failed
+    cbnz x2, program_failed
+    address x0, command_exit
+    mov w8, #0xe6
+    blr x19
+    cbnz x1, program_failed
+    cmp x2, #1                  // EXIT is reported, not obeyed
+    b.ne program_failed
+    address x0, command_long
+    mov w8, #0xe6
+    blr x19
+    cbz x1, program_failed
+    cmp x0, #87
+    b.ne program_failed
+    b program_print
+2:
     cmp w0, #'n'
     b.ne program_print
     address x0, own_name
@@ -242,6 +263,11 @@ signature: .ascii "ARMDOS64"
 filename: .asciz "\\ARMTEST.TXT"
 own_name: .asciz "\\NATIVE.EXE"
 exit_argument: .asciz "exit7"
+command_text: .asciz "echo from E6h"
+command_exit: .asciz "exit"
+command_long:
+    .fill 256, 1, 'x'
+    .byte 0
 message: .asciz "Native AArch64 program OK\r\n$"
 input_message: .asciz "INPUT> $"
 missing_parent: .asciz "\\NOSUCH\\X.TXT"

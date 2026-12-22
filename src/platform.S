@@ -314,6 +314,8 @@ plat_poll_key:
     frame
     sub sp, sp, #16
 4:
+    bl usb_keyq_pop             // the rest of a special key's sequence
+    cbnz x0, 7f
     address x0, system_table
     ldr x0, [x0]
     ldr x0, [x0, #48]
@@ -322,7 +324,18 @@ plat_poll_key:
     blr x3
     cbnz x0, 5f
     ldrh w0, [sp, #2]
-    cbz w0, 4b                  // scan-only keys have no ASCII form
+    cbnz w0, 7f
+    // A key without a character: queue the bytes the USB keyboard driver
+    // sends for it (cursor and function keys as VT220 sequences, ESC as 1Bh).
+    ldrh w1, [sp]               // EFI scan code
+    cmp w1, #(fw_scan_usage_end - fw_scan_usage)
+    b.hs 4b
+    address x2, fw_scan_usage
+    ldrb w0, [x2, x1]
+    cbz w0, 4b
+    bl usb_kbd_press
+    b 4b
+7:
     add sp, sp, #16
     unframe
 5:
@@ -372,6 +385,7 @@ plat_clear_screen:
 
 // Power off (native) or return status to firmware (caller's job otherwise).
 plat_shutdown:
+    bl snd_shutdown             // before interrupts, and so the tick, stop
     msr daifset, #2             // no interrupts into the firmware's reset
     address x0, system_table
     ldr x0, [x0]
@@ -633,8 +647,10 @@ plat_rom_native:
 13:
     bl plat_find_disk
     cbnz x0, plat_fail
+    bl plat_no_firmware_flush   // the firmware's virtio queues are gone
 12:
     bl vnet_probe               // virtio-net, if any (src/vnet.S)
+    bl snd_probe                // virtio-sound, if any (src/sound.S)
 14:
     address x0, dbg_msg_ebs     // the last line through the firmware console
     bl dbg_mark
@@ -703,6 +719,7 @@ plat_rom_native:
     bl clock_init
 6:
     bl vnet_init                // failure only means no network
+    bl snd_init                 // or no sound
     bl irq_init                 // timer tick and console interrupts
     mov x0, #0
     leave
@@ -710,6 +727,7 @@ plat_rom_native:
     cmp x2, #2                  // ROM disk: nothing to restart
     b.ne 51f
     bl vnet_init                // a ROM build on a PCI board may have a NIC
+    bl snd_init                 // or a sound device
     mov x0, #0
     leave
 51:
@@ -739,6 +757,15 @@ plat_rom_native:
 plat_fail:
     address x0, dbg_msg_fw_mode
     bl dbg_mark
+    // The firmware has no use for a sound card, so on QEMU virt (the live
+    // CD, say) it is ours in this mode too.
+    ldv x0, plat_qemu_virt
+    cbz x0, 1f
+    ldv x0, snd_mem
+    cbnz x0, 1f
+    bl snd_probe
+    bl snd_init
+1:
     mov x0, #1
     leave
 
@@ -779,6 +806,50 @@ plat_dead:
     address x0, plat_disk_lost
     bl puts
     b plat_shutdown
+
+// plat_find_disk resets virtio disks that the firmware still drives. Newer
+// EDK2 (edk2-stable202608, in Homebrew's QEMU 11.2) flushes mounted FAT
+// volumes in ExitBootServices, and its virtio driver then waits forever on
+// its old queue. It skips the flush for media without a write cache, so
+// clear WriteCaching on every whole disk. ARM DOS has written nothing yet.
+plat_no_firmware_flush:
+    enter
+    sub sp, sp, #32
+    address x19, boot_services
+    ldr x19, [x19]
+    mov x0, #2                  // ByProtocol
+    address x1, block_io_guid
+    mov x2, #0
+    mov x3, sp                  // count
+    add x4, sp, #8              // handles
+    ldr x5, [x19, #312]         // LocateHandleBuffer
+    blr x5
+    cbnz x0, 3f
+    ldp x20, x21, [sp]
+    mov x22, #0
+1:
+    cmp x22, x20
+    b.hs 2f
+    ldr x0, [x21, x22, lsl #3]
+    add x22, x22, #1
+    address x1, block_io_guid
+    add x2, sp, #16
+    ldr x3, [x19, #152]         // HandleProtocol
+    blr x3
+    cbnz x0, 1b
+    ldr x9, [sp, #16]
+    ldr x9, [x9, #8]            // EFI_BLOCK_IO_MEDIA
+    ldrb w10, [x9, #6]          // LogicalPartition: flushes its whole disk
+    cbnz w10, 1b
+    strb wzr, [x9, #8]          // WriteCaching
+    b 1b
+2:
+    mov x0, x21
+    ldr x3, [x19, #72]          // FreePool
+    blr x3
+3:
+    add sp, sp, #32
+    leave
 
 // x0 = page count. Returns x0 = address or 0 (EfiLoaderData pages).
 plat_alloc_pages:
@@ -2306,6 +2377,13 @@ fdt_uart_table:
     .byte 7
     .asciz "amlogic,meson-ao-uart"
     .byte 0
+// EFI scan codes 00h-17h as HID usage codes: up, down, right, left, home, end,
+// insert, delete, page up, page down, F1-F12, ESC.
+fw_scan_usage:
+    .byte 0, 0x52, 0x51, 0x4f, 0x50, 0x4a, 0x4d, 0x49, 0x4c, 0x4b, 0x4e
+    .byte 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45
+    .byte 0x29
+fw_scan_usage_end:
 plat_firmware_message: .asciz "Platform: UEFI firmware services (no native drivers for this board)\r\n"
 
 .section .data
