@@ -682,8 +682,12 @@ programs_save:
     address x0, temp_path
     address x1, ini_path
     dos 0x56
-    cbnz x1, 7f
-    leave
+    cbz x1, 9f
+    mov x20, x0                 // put the old list back
+    address x0, bak_path
+    address x1, ini_path
+    dos 0x56
+    mov x0, x20
 7:
     mov x19, x0
     address x0, temp_path
@@ -692,6 +696,7 @@ programs_save:
 8:
     address x1, ini_path
     bl show_error               // the change stays until the shell ends
+9:
     leave
 
 // ---------------------------------------------------------------------------
@@ -1193,8 +1198,8 @@ default_items:
     program 0, "Command Prompt", "COMMAND"
     program 0, "Editor", "EDLIN %1"
     program 0, "ARM BASIC", "BASIC"
-    program 0, "Memory Usage", "MEM /C | MORE"
-    program 0, "Drive Map", "TREE \\ | MORE"
+    program 0, "Memory Usage", "MEM"
+    program 0, "Drive Map", "TREE \\"
     program 0, "Disk Utilities", "[Disk Utilities]"
     program 1, "Disk Copy", "DISKCOPY %1"
     program 1, "Format", "FORMAT %1"

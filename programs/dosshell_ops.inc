@@ -139,9 +139,6 @@ join_checked:
     mov x0, #1
     leave
 
-// Errors are x1=1: show it for the path in x2. Returns nothing.
-// (x0 = code, x1 = path)
-
 cmd_copy:
     mov x0, #0
     b transfer_files
@@ -334,10 +331,22 @@ transfer:
     mov x0, x20
     bl temporary_name
     cbnz x0, dst_error_code
+    tbz x26, #0, 51f            // a read-only file cannot be renamed
+    mov x0, x20
+    mov x1, #1
+    mov x2, #0x26
+    and x2, x26, x2
+    dos 0x43
+    cbnz x1, dst_error
+51:
     mov x0, x20
     address x1, temp_path
     dos 0x56
-    cbnz x1, dst_error
+    cbz x1, 6f
+    mov x25, x0
+    bl restore_read_only
+    mov x0, x25
+    b dst_error_code
 6:
     mov x0, x19
     mov x1, x20
@@ -359,6 +368,7 @@ transfer:
     address x0, temp_path
     mov x1, x20
     dos 0x56
+    bl restore_read_only
 71:
     cmp x25, #17                // JOIN: really another drive
     b.ne 72f
@@ -414,6 +424,19 @@ dst_error_code:
     bl show_error
     mov x0, #1
     leave
+
+// Part of transfer: a kept destination x20 gets its attributes x26 back.
+restore_read_only:
+    tbz x26, #0, 1f
+    stp x29, x30, [sp, #-16]!
+    mov x0, x20
+    mov x1, #1
+    mov x2, #0x27
+    and x2, x26, x2
+    dos 0x43
+    ldp x29, x30, [sp], #16
+1:
+    ret
 
 // The rest of transfer: x22 = the open source.
 copy_file:

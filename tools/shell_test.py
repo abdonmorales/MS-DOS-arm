@@ -6,6 +6,7 @@ what a person sees: text at a row and column, and its colours. The file
 operations are checked again on the host with mtools and fsck.fat.
 """
 import argparse
+import concurrent.futures
 import os
 from pathlib import Path
 import selectors
@@ -171,6 +172,19 @@ class Session:
                        for col in range(80) if line.startswith(text, col))
         self.wait(test, f'selection bar on {text!r}')
 
+    def jump(self, name):
+        """Type the first letter from the top until the bar is on name."""
+        self.send(HOME)
+        for _ in range(40):
+            self.send(name[0].lower())
+            time.sleep(0.05)
+            while self.pump(0.05):
+                pass
+            if self.terminal.lines()[self.terminal.row][30:].startswith(name):
+                self.selected(name)
+                return
+        raise RuntimeError(f'no {name} in the list\n' + self.terminal.dump())
+
     def close(self):
         self.selector.close()
         self.process.terminate()
@@ -221,7 +235,7 @@ def scenario(s):
     s.wait(lambda: s.output.rstrip().endswith(b'A:\\>'), 'boot')
     if s.output.count(b'SELFTEST PASS') != 1:
         raise RuntimeError('boot self-test')
-    s.prompt('cd work', prompt='A:\\WORK>')
+    s.prompt('cd WORK', prompt='A:\\WORK>')
     s.send('dosshell\r')
     # The opening screen: bars, drives, tree, files, programs.
     s.see('ARM DOS Shell', 'File', 'Options', 'View', 'Tree', 'Help', 'A:\\WORK', '[A:]',
@@ -346,7 +360,140 @@ def scenario(s):
     s.prompt('dosshell >X.TXT', 'needs', prompt='A:\\WORK>')
 
 
-def verify(image):
+INI = (b'; a hostile list\r\n[First group]\r\nEcho It=ECHO got (%1) and (%1)\r\n'
+       b'Tools=[Tools]\r\nNowhere=[Missing]\r\nno equals sign\r\n=no title\r\nempty=\r\n'
+       + b'L' * 400 + b'=too long\r\nBad\x01Title=VER\r\n[Unclosed\r\n[]\r\n'
+       b'[Tools]\r\nVersion=VER\r\n[-Associations]\r\nDAT=ECHO opened\r\n'
+       b'TOOLONGEXT=VER\r\n[-Settings]\r\nSort=9\r\nConfirmDelete=x\r\n'
+       + b''.join(b'[G%d]\r\nI=VER\r\n' % i for i in range(40)))
+DEEP = '/DEEP' + '/ABCDEFGHIJKLMNOPQRSTUVWXYZ01234' * 7        # 229 characters
+EDGE_FILES = {
+    '/DOSSHELL.INI': INI, '/MANY': None, '/BIG.DAT': bytes(400000),
+    '/HEX.DAT': bytes(range(256)), '/RO.TXT': b'keep me\r\n', '/ONE.TXT': b'one\r\n',
+    '/TWO.TXT': b'two\r\n', '/NEW.TXT': b'new\r\n', '/OLD.TXT': b'old\r\n',
+}
+COUNT = 450
+
+
+def edge_scenario(s):
+    """Damaged settings, full disks, long lists and paths, nesting."""
+    s.wait(lambda: s.output.rstrip().endswith(b'A:\\>'), 'boot')
+    s.prompt('attrib +r RO.TXT')
+    s.prompt('attrib +r OLD.TXT')
+    s.send('dosshell\r')
+    # The damaged list: good lines survive, the rest is skipped.
+    s.see('Echo It', 'Tools', 'Nowhere', gone=['no title', 'LLLL', 'Bad', 'empty'])
+    s.send(TAB * 3)
+    s.selected('Echo It')
+    s.press(ENTER, 'Parameters:')
+    s.press('a b' + ENTER, 'got (a b) and (a b)', 'Press any key')
+    s.press(' ', 'Directory Tree')
+    s.press(DOWN + DOWN + ENTER, 'no such program group')
+    s.press(ENTER, gone=['no such program group'])
+    s.press(UP + ENTER, 'Version', gone=['Echo It'])
+    s.press(ESC, 'Echo It', gone=['Version'])
+    # New, Properties, Delete: written to DOSSHELL.INI.
+    s.press(F10 + ENTER + 'n', 'New Program', 'Command:')
+    s.press('Zeta' + TAB + 'VER' + ENTER, 'Zeta', gone=['New Program'])
+    s.send(END)
+    s.selected('Zeta')
+    s.press(F10 + ENTER + 'p', 'Program Properties')
+    s.press(' Two' + ENTER, 'Zeta Two', gone=['Program Properties'])
+    s.send(HOME + DOWN + DOWN)
+    s.selected('Nowhere')
+    s.press(DELETE, 'Delete Program')
+    s.press(ENTER, gone=['Delete Program', 'Nowhere'])
+    # The hex view, and an association from the list.
+    s.send(TAB + TAB + TAB)
+    s.jump('HEX.DAT')
+    s.press(F9 + 'h', '00000010', '10 11 12', '@ABCDEFGHIJKLMNO')
+    s.press(ESC, 'Directory Tree')
+    s.press(ENTER, 'opened A:\\HEX.DAT', 'Press any key')
+    s.press(' ', 'Directory Tree')
+    # A copy that does not fit leaves nothing behind.
+    s.jump('BIG.DAT')
+    s.press(F8, 'Copy File')
+    s.press('B:\\BIG.DAT' + ENTER, 'Insufficient disk space')
+    s.press(ENTER, 'Directory Tree', gone=['Insufficient'])
+    # Onto itself; to a missing directory; over a read-only file.
+    s.press(F8, 'Copy File')
+    s.press('.\\big.dat' + ENTER, 'onto itself')
+    s.press(ENTER, gone=['onto itself'])
+    s.press(F8, 'Copy File')
+    s.press('A:\\NOPE\\X' + ENTER, 'Path not found')
+    s.press(ENTER, gone=['Path not found'])
+    s.jump('NEW.TXT')
+    s.press(F7, 'Move File')
+    s.press('OLD.TXT' + ENTER, 'read-only', 'Replace')
+    s.press('y', gone=['Move File', 'Replace', 'NEW.TXT', 'Error'])
+    # Read-only files ask twice; two marked files go together.
+    s.jump('RO.TXT')
+    s.press(DELETE, 'Delete this file?')
+    s.press(ENTER, 'read-only')
+    s.press(ESC, 'RO.TXT', gone=['read-only'])
+    s.jump('ONE.TXT')
+    s.send(' ')
+    s.jump('TWO.TXT')
+    s.press(' ' + F7, 'Move File', '2 files')
+    s.press('MANY' + ENTER, gone=['Move File', 'ONE.TXT', 'TWO.TXT'])
+    # Long names and paths, a long list.
+    s.send(TAB + TAB + TAB + HOME + 'm')
+    s.see('A:\\MANY', 'F000.TXT', 'F010.TXT')
+    s.send(TAB + PGDN)
+    s.selected('F011.TXT')
+    s.send(END)
+    s.selected('TWO.TXT')
+    s.send(TAB + TAB + TAB + HOME + 'd*')
+    s.send(DOWN * 7)
+    s.selected('[ ] ABCDEFGH')
+    s.press(TAB, 'BOTTOM.TXT')
+    s.press(F9, 'at the bottom')
+    s.press(ESC, 'Directory Tree')
+    s.press(F8, 'Copy File')
+    s.press('Y' * 60 + ENTER, 'Error')
+    s.press(ENTER, 'Directory Tree', gone=['Error'])
+    # The drive bar: B: and back.
+    s.send(TAB + TAB)
+    s.press('b', 'B:\\*.*', gone=['BIG.DAT'])
+    s.press('a', 'BOTTOM.TXT')
+    # Shells inside shells: COMMAND refuses the fifth line, and all end.
+    for _ in range(4):
+        s.press(F10 + ENTER + 'r', 'Command Line')
+        mark = len(s.output)
+        s.send('A:\\DOSSHELL' + ENTER)
+        s.wait(lambda: b'\x1b[2J' in s.output[mark + 40:] and s.has('Directory Tree')
+               and s.output.count(b'\x1b[2J', mark) >= 2, 'a nested shell')
+    s.press(F10 + ENTER + 'r', 'Command Line')
+    s.press('ver' + ENTER, 'Insufficient memory')
+    s.press(ENTER, gone=['Insufficient memory'])
+    for _ in range(4):
+        s.press(F3, 'Press any key to return')
+        s.press(' ', 'Directory Tree')
+    mark = len(s.output)
+    s.send(F3)
+    s.wait(lambda: s.output[mark:].rstrip().endswith(b'>'), 'exit to the prompt')
+
+
+def edge_verify(image):
+    check_disk(image)
+    ini = read_file(image, '/DOSSHELL.INI')
+    for wanted, there in ((b'Zeta Two=VER\r\n', True), (b'Nowhere', False), (b'[Tools]', True),
+                          (b'DAT=ECHO opened\r\n', True), (b'[Main]\r\nEcho It=', True)):
+        if (wanted in ini) != there:
+            raise RuntimeError(f'DOSSHELL.INI: {wanted} is wrong in\n{ini.decode("latin-1")}')
+    expected = {'/OLD.TXT': b'new\r\n', '/NEW.TXT': None, '/RO.TXT': b'keep me\r\n',
+                '/MANY/ONE.TXT': b'one\r\n', '/MANY/TWO.TXT': b'two\r\n', '/ONE.TXT': None,
+                '/BIG.DAT': bytes(400000), '/DOSSHELL.BAK': None}
+    for name, data in expected.items():
+        got = read_file(image, name)
+        if name == '/DOSSHELL.BAK':
+            if got is None:
+                raise RuntimeError('no DOSSHELL.BAK')
+        elif got != data:
+            raise RuntimeError(f'{name} is wrong on the disk')
+
+
+def check_disk(image):
     part = image.with_name('partition.img')
     with image.open('rb') as disk, part.open('wb') as out:
         disk.seek(int(partition(image).rsplit('@@', 1)[1]))
@@ -354,6 +501,10 @@ def verify(image):
     fsck = subprocess.run(['fsck.fat', '-n', str(part)], capture_output=True, text=True)
     if fsck.returncode:
         raise RuntimeError('fsck.fat:\n' + fsck.stdout + fsck.stderr)
+
+
+def verify(image):
+    check_disk(image)
     expected = {
         '/WORK/SUB1/COPY.DAT': BIG, '/WORK/NEWNAME.DAT': BIG, '/WORK/BETA.DAT': None,
         '/WORK/SUB1/ALPHA.TXT': FILES['/WORK/ALPHA.TXT'], '/WORK/ALPHA.TXT': None,
@@ -376,21 +527,46 @@ def main():
     parser.add_argument('--qemu', default='qemu-system-aarch64')
     parser.add_argument('--timeout', type=float, default=20)
     parser.add_argument('--mode', choices=['native', 'firmware'], default='native')
+    parser.add_argument('--only', choices=['main', 'edge'], help='one of the two sessions')
     parser.add_argument('--log', type=Path)
     args = parser.parse_args()
-    with tempfile.TemporaryDirectory(prefix='arm64-shell-') as directory:
-        image = Path(directory) / 'test.img'
-        shutil.copyfile(args.image, image)
-        add_files(image, FILES)
-        session = Session(args, image)
-        try:
-            scenario(session)
-        finally:
-            session.close()
-            if args.log:
-                args.log.write_bytes(session.output)
-        verify(image)
-    print(f'PASS: DOSSHELL ({args.mode} mode), {session.checks} screen checks; '
+    with tempfile.TemporaryDirectory(prefix='arm64-shell-') as directory, \
+            concurrent.futures.ThreadPoolExecutor() as pool:
+        directory = Path(directory)
+        many = directory / 'many'
+        many.mkdir()
+        for number in range(COUNT):
+            (many / f'F{number:03}.TXT').write_bytes(b'x' * number)
+        deep = directory / 'deep'
+        bottom = deep.joinpath(*DEEP.split('/')[2:])
+        bottom.mkdir(parents=True)
+        (bottom / 'BOTTOM.TXT').write_bytes(b'at the bottom\r\n')
+
+        def run(name, files, steps, check):
+            image = directory / f'{name}.img'
+            shutil.copyfile(args.image, image)
+            add_files(image, files)
+            if name == 'edge':
+                where = partition(image)
+                subprocess.run(['mcopy', '-i', where, *sorted(map(str, many.iterdir())),
+                                '::/MANY/'], check=True, env=ENV)
+                subprocess.run(['mcopy', '-s', '-i', where, str(deep), '::/DEEP'],
+                               check=True, env=ENV)
+            session = Session(args, image)
+            try:
+                steps(session)
+            finally:
+                session.close()
+                if args.log:
+                    args.log.with_name(f'{args.log.stem}-{name}.log').write_bytes(session.output)
+            check(image)
+            return session.checks
+        jobs = [pool.submit(run, *job) for job in (
+                    ('main', FILES, scenario, verify),
+                    ('edge', EDGE_FILES, edge_scenario, edge_verify))
+                if args.only in (None, job[0])]
+        checks = sum(job.result() for job in jobs)
+    print(f'PASS: DOSSHELL ({args.mode} mode), {checks} screen checks; '
           'copies, moves and deletes verified on the host.')
 
 

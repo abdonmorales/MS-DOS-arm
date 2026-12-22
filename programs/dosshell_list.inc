@@ -770,7 +770,7 @@ tree_select:
     bl show_error
     leave
 
-// x0... x19 = the letter typed: the next node whose name starts with it.
+// x19 = the letter typed: the next node whose name starts with it.
 tree_jump:
     enter
     mov x0, x19
