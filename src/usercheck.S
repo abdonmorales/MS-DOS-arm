@@ -627,5 +627,5 @@ uc_table:
     .byte UC_SPECIAL, 0, 11, 0, UC_NONE, 0, 0, 0  // E3h
     .byte UC_SPECIAL, 0, 12, 0, UC_NONE, 0, 0, 0  // E4h
     .byte UC_NONE, 0, 0, 0, UC_NONE, 0, 0, 0   // E5h (reserved)
-    .byte UC_NONE, 0, 0, 0, UC_NONE, 0, 0, 0   // E6h (reserved)
+    .byte UC_STR, 0, 0, 0, UC_NONE, 0, 0, 0   // E6h
     .byte UC_SPECIAL, 0, 13, 0, UC_NONE, 0, 0, 0  // E7h

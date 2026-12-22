@@ -241,7 +241,7 @@ dos_table:
     dosfn mode_services             // E3 (ARM DOS MODE device settings)
     dosfn print_services            // E4 (ARM DOS PRINT spooler)
     dosfn dos_reserved_extension    // E5 (reserved)
-    dosfn dos_reserved_extension    // E6 (reserved)
+    dosfn dos_run_command           // E6 (ARM DOS command line, INT 2Eh)
     dosfn doskey_services           // E7 (ARM DOS DOSKEY)
 
 // A slot whose number is handled before the table: as an unknown function.

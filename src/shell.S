@@ -377,6 +377,98 @@ strcasecmp:
     ret
 
 
+// ---------------------------------------------------------------------------
+// E6h (ARM DOS extension): run a COMMAND line for a program, as INT 2Eh did:
+// internal commands, programs, batch files, redirection and pipes. The
+// program's own standard handles and current directory apply.
+// x0 = ASCIIZ line, at most 255 characters. Returns x0 = ERRORLEVEL and
+// x2 = 1 when the line asked COMMAND to EXIT. Error 87: line too long;
+// 8: more than RUN_COMMAND_DEPTH programs are inside this call.
+.equ RUN_COMMAND_DEPTH, 4
+.equ RUN_COMMAND_FRAME, 352     // [sp] line (256), then the saved state
+dos_run_command:
+    frame
+    stp x19, x20, [sp, #-16]!
+    sub sp, sp, #RUN_COMMAND_FRAME
+    mov x9, #0                  // the line is split in place: copy it
+1:
+    ldrb w10, [x0, x9]
+    strb w10, [sp, x9]
+    cbz w10, 2f
+    add x9, x9, #1
+    cmp x9, #256
+    b.lo 1b
+    mov x0, #87
+    b run_command_error
+2:
+    address x19, run_command_active
+    ldr x9, [x19]
+    cmp x9, #RUN_COMMAND_DEPTH
+    mov x0, #8
+    b.hs run_command_error
+    add x9, x9, #1
+    str x9, [x19]
+    // Run it as the prompt would: outside any batch file, FOR or program.
+    // With process_frames 0, Ctrl-C is COMMAND's to handle and cannot end
+    // the calling program in the middle of an internal command.
+    add x20, sp, #256
+    address x9, batch_context
+    ldr x10, [x9]
+    str xzr, [x9]
+    address x9, batch_echo_enabled
+    ldr x11, [x9]
+    stp x10, x11, [x20]
+    address x9, for_active
+    ldr x10, [x9]
+    str xzr, [x9]
+    address x9, shell_exit_requested
+    ldr x11, [x9]
+    str xzr, [x9]
+    stp x10, x11, [x20, #16]
+    address x9, process_frames
+    ldr x10, [x9]
+    str xzr, [x9]
+    address x9, current_dta
+    ldr x11, [x9]
+    stp x10, x11, [x20, #32]
+    address x9, current_dta_capacity
+    ldr x10, [x9]
+    str x10, [x20, #48]
+    mov x0, sp
+    bl shell_execute
+    address x9, current_dta_capacity
+    ldr x10, [x20, #48]
+    str x10, [x9]
+    ldp x10, x11, [x20, #32]
+    address x9, current_dta
+    str x11, [x9]
+    address x9, process_frames
+    str x10, [x9]
+    ldp x10, x11, [x20, #16]
+    address x9, for_active
+    str x10, [x9]
+    address x9, shell_exit_requested
+    ldr x2, [x9]
+    str x11, [x9]
+    ldp x10, x11, [x20]
+    address x9, batch_context
+    str x10, [x9]
+    address x9, batch_echo_enabled
+    str x11, [x9]
+    ldr x9, [x19]
+    sub x9, x9, #1
+    str x9, [x19]
+    address x9, shell_errorlevel
+    ldr x0, [x9]
+    and x0, x0, #255
+    mov x1, #0
+    b 9f
+run_command_error:
+    mov x1, #1
+9:
+    add sp, sp, #RUN_COMMAND_FRAME
+    ldp x19, x20, [sp], #16
+    unframe
 .section .rodata
 split_delimiters: .asciz "=/+;,.\\\"["
 exe_suffix: .asciz ".EXE"
@@ -390,6 +482,7 @@ directory_glob_suffix: .asciz "\\*"
 external_path: .skip 256
 shell_errorlevel: .skip 8
 shell_exit_requested: .skip 8
+run_command_active: .skip 8         // E6h calls in progress
 copy_source_path: .skip 256
 shell_dta: .skip 280
 dir_pattern: .skip 256

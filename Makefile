@@ -28,6 +28,12 @@ smoke: image
 smoke-firmware: image
 	$(PYTHON) tools/smoke.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --mode firmware --log $(BUILD)/smoke-firmware.log
 
+# DOSSHELL.EXE through a VT100 screen model, in both platform modes.
+.PHONY: shell-test
+shell-test: image
+	$(PYTHON) tools/shell_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --log $(BUILD)/shell-test.log
+	$(PYTHON) tools/shell_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --mode firmware --log $(BUILD)/shell-test-firmware.log
+
 # virtio-net, the E1h packet driver and TFTP.EXE on QEMU user networking.
 net-test: image
 	$(PYTHON) tools/net_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --log $(BUILD)/net-test.log
