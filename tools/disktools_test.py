@@ -138,7 +138,7 @@ class Fat:
                 continue
             if e[11] == 0x0f:
                 piece = bytes(e[1:11] + e[14:26] + e[28:32]).decode('utf-16-le', 'replace')
-                parts.insert(0, (piece, slot))
+                parts.insert(0, (piece, slot, e[13]))
                 continue
             if e[11] & 8:
                 parts = []
@@ -146,8 +146,13 @@ class Fat:
             short = e[:8].decode('latin-1').rstrip()
             if e[8:11] != b'   ':
                 short += '.' + e[8:11].decode('latin-1').rstrip()
-            name = ''.join(p for p, _ in parts).split('\0')[0].rstrip('\uffff') if parts else short
-            lfn = [s for _, s in parts]
+            total = 0
+            for byte in e[:11]:
+                total = (((total & 1) << 7) + (total >> 1) + byte) & 0xff
+            if any(c != total for _, _, c in parts):
+                parts = []
+            name = ''.join(p for p, _, _ in parts).split('\0')[0].rstrip('\uffff') if parts else short
+            lfn = [s for _, s, _ in parts]
             parts = []
             if e[:1] == b'.':
                 continue
@@ -657,6 +662,322 @@ def scandisk_questions(args, directory):
 
 
 # ---------------------------------------------------------------------------
+# DEFRAG
+
+def scramble(fat, seed, keep=()):
+    """Spreads every file (but those in `keep`) over random free clusters."""
+    rng = random.Random(seed)
+    files = [i for i in fat.entries()
+             if not i['attr'] & 0x10 and i['cluster'] and i['path'] not in keep]
+    data = {}
+    for item in files:
+        clusters = fat.chain(item['cluster'])
+        data[item['path']] = [fat.cluster(c) for c in clusters]
+        for c in clusters:
+            fat.set(c, 0)
+    free = fat.free_clusters()
+    # Over the lower part of the volume, so that files interleave.
+    pool = free[:sum(map(len, data.values())) * 3 // 2 + 8]
+    rng.shuffle(pool)
+    for item in files:
+        clusters, pool = pool[:len(data[item['path']])], pool[len(data[item['path']]):]
+        for i, c in enumerate(clusters):
+            o = fat.cluster_offset(c)
+            fat.data[o:o + fat.cb] = data[item['path']][i]
+            fat.set(c, clusters[i + 1] if i + 1 < len(clusters) else fat.eoc)
+        fat.set_first(item, clusters[0])
+
+
+def defrag_volume(directory, name, bits, seed, count=24):
+    cb = CLUSTER_SECTORS[bits] * 512
+    rng = random.Random(seed)
+    files = [(f'FILE{i:02d}.DAT', pattern(seed * 100 + i, rng.randrange(1, 9 * cb))) for i in range(count)]
+    files += [('A file with a long name.data', pattern(seed, 7 * cb + 5)), ('EMPTY.TXT', b''),
+              ('HIDDEN.SYS', pattern(seed + 1, 3 * cb)), ('SUB/ONE.BIN', pattern(seed + 2, 6 * cb)),
+              ('SUB/Another long name.bin', pattern(seed + 3, 4 * cb)),
+              ('EFI/BOOT/BOOTAA64.EFI', pattern(seed + 4, 5 * cb))]
+    volume = Volume(directory, name, bits, files, ['SUB', 'EFI', 'EFI/BOOT'])
+    fat = volume.fat()
+    scramble(fat, seed)
+    fat.find('HIDDEN.SYS')
+    fat.data[fat.find('HIDDEN.SYS')['slot'] + 11] = 0x06
+    bad = fat.free_clusters()[3]
+    fat.set(bad, fat.bad)
+    fat.save()
+    return volume
+
+
+FIXED = ('HIDDEN.SYS', 'EFI/BOOT/BOOTAA64.EFI')
+
+
+def fragmented(fat):
+    out = []
+    for item in fat.entries():
+        if not item['attr'] & 0x10 and item['cluster']:
+            chain = fat.chain(item['cluster'])
+            if chain != list(range(chain[0], chain[0] + len(chain))):
+                out.append(item['path'])
+    return out
+
+
+def layout(fat):
+    return {i['path']: tuple(fat.chain(i['cluster'])) for i in fat.entries() if i['cluster']}
+
+
+def no_cross_links(fat, what):
+    seen = {}
+    for item in fat.entries():
+        for c in fat.chain(item['cluster']) if item['cluster'] else []:
+            check(c not in seen, f"{what}: {item['path']} and {seen.get(c)} share cluster {c}")
+            check(fat.get(c) != 0, f"{what}: {item['path']} uses free cluster {c}")
+            seen[c] = item['path']
+
+
+def check_defragmented(volume, before, full, what):
+    volume.check_clean(what)
+    fat = volume.fat()
+    hashes = fat.hashes()
+    hashes.pop('AFTER.TXT', None)
+    check(hashes == before.hashes(), f'{what}: file contents changed')
+    old, new = layout(before), layout(fat)
+    for name, chain in old.items():
+        item = fat.find(name)
+        if name in FIXED or item['attr'] & 0x10:
+            check(new[name] == chain, f'{what}: {name} was moved')
+    left = [n for n in fragmented(fat) if n not in FIXED]
+    check(not left, f'{what}: still fragmented: {left}')
+    check([c for c in range(2, fat.nclus + 2) if fat.get(c) == fat.bad] ==
+          [c for c in range(2, fat.nclus + 2) if before.get(c) == before.bad], f'{what}: bad clusters')
+    for copy in range(1, fat.nfats):
+        check(all(fat.get(c, copy) == fat.get(c) for c in range(fat.nclus + 2)), f'{what}: FAT copies')
+    if full:
+        # No free run between files could hold a movable file that lies after it.
+        runs, start = [], None
+        for c in range(2, fat.nclus + 3):
+            is_free = c < fat.nclus + 2 and fat.get(c) == 0
+            if is_free and start is None:
+                start = c
+            elif not is_free and start is not None:
+                runs.append((start, c - start))
+                start = None
+        for name, chain in new.items():
+            if chain and name not in FIXED and name != 'AFTER.TXT' and not fat.find(name)['attr'] & 0x10:
+                for first, length in runs:
+                    check(first > chain[0] or length < len(chain),
+                          f'{what}: {name} ({len(chain)} clusters) fits the hole of {length} at {first}')
+
+
+def short_order(fat, cluster):
+    return [i['short'] for i in fat.entries() if i['parent'] == cluster]
+
+
+def defrag(args, directory):
+    volumes = [defrag_volume(directory, f'def{bits}', bits, bits) for bits in (12, 16, 32)]
+    unfrag = defrag_volume(directory, 'unfrag', 16, 7)
+    # Almost full: little room to work in.
+    tight = Volume(directory, 'tight', 12, [(f'T{i:02d}.DAT', pattern(200 + i, 20 * 2048)) for i in range(40)])
+    fat = tight.fat()
+    free = len(fat.free_clusters())
+    for name in ('T05.DAT', 'T11.DAT'):        # some room, in pieces
+        item = fat.find(name)
+        for c in fat.chain(item['cluster']):
+            fat.set(c, 0)
+        fat.data[item['slot']] = 0xe5
+    filler = fat.free_clusters()[40:]
+    fat.save()
+    scramble(fat, 5)
+    fat.save()
+    volumes += [unfrag, tight]
+    before = [Fat(v.path) for v in volumes]
+    with Session(args, directory, 'defrag', volumes) as s:
+        s.errorlevel_helper()
+        images = [v.path.read_bytes() for v in volumes]
+        s.command('defrag c: /a', 'files fragmented', absent=['After:'], code=0)
+        for letter in 'CDE':
+            # The two hidden files stay as they are, fragmented.
+            s.command(f'defrag {letter}: /f', 'Before: ', 'After:  2 of 29 files', '% done', 'Defragmentation complete', code=0)
+        s.command('defrag f: /u /b /skiphigh', 'Defragmentation complete', code=0)
+        s.command('defrag g:', 'Defragmentation complete', code=0)
+        for letter in 'CDEFG':
+            s.command(f'defrag {letter}: /a', '2 of 29 files fragmented' if letter != 'G' else 'files fragmented')
+            s.command(f'echo after>{letter}:\\AFTER.TXT')
+            s.command(f'type {letter}:\\AFTER.TXT', 'after')
+    check(images[0] != volumes[0].path.read_bytes(), 'nothing was written')
+    for volume, old, full in zip(volumes, before, (True, True, True, False, True)):
+        check(layout(old) != layout(volume.fat()), f'{volume.path.name}: nothing moved')
+        check_defragmented(volume, old, full and volume is not tight, f'DEFRAG {volume.path.name}')
+    print('PASS: DEFRAG /F and /U on FAT12, FAT16, FAT32 and a nearly full volume: contents unchanged, '
+          'movable files contiguous, hidden, \\EFI\\BOOT, directories and bad clusters untouched, '
+          'fsck.fat clean.')
+
+
+def defrag_sort(args, directory):
+    names = [f'{chr(65 + (i * 7) % 26)}{i:03d}.{"TXT" if i % 3 else "BIN"}' for i in range(90)]
+    long_names = [f'Zulu {25 - i} is a rather long file name number {i}.data' for i in range(8)]
+    volumes = []
+    for bits in (12, 16, 32):
+        files = [(n, pattern(300 + i, 100 + i * 13)) for i, n in enumerate(names[:40])]
+        files += [(n, pattern(400 + i, 500)) for i, n in enumerate(long_names)]
+        files += [('SUB/' + n, pattern(500 + i, 90 - i)) for i, n in enumerate(names)]
+        files += [('ONE/B.TXT', b'b'), ('ONE/A.TXT', b'a')]
+        volume = Volume(directory, f'sort{bits}', bits, files, ['SUB', 'ONE'])
+        fat = volume.fat()
+        for name in names[1:30:4]:          # leave deleted slots behind
+            item = fat.find('SUB/' + name)
+            for c in fat.chain(item['cluster']):
+                fat.set(c, 0)
+            for slot in item['lfn'] + [item['slot']]:
+                fat.data[slot] = 0xe5
+        fat.save()
+        volumes.append(volume)
+    before = [Fat(v.path) for v in volumes]
+    with Session(args, directory, 'defrag-sort', volumes) as s:
+        s.errorlevel_helper()
+        for letter in 'CDE':
+            s.command(f'defrag {letter}: /u /s:n', 'Sorting directories', 'complete', absent=['Not sorted'], code=0)
+    for volume, old in zip(volumes, before):
+        volume.check_clean('DEFRAG /S:N')
+        fat = volume.fat()
+        check(fat.hashes() == old.hashes(), f'sort {volume.path.name}: files changed')
+        for cluster in (0, fat.find('SUB')['cluster'], fat.find('ONE')['cluster']):
+            order = short_order(fat, cluster)
+            check(order == sorted(order, key=lambda n: (n.partition('.')[0].ljust(8), n.partition('.')[2])),
+                  f'sort {volume.path.name}: not in name order: {order}')
+    with Session(args, directory, 'defrag-sort2', volumes) as s:
+        s.command('defrag c: /s:s-', 'complete')
+        s.command('defrag d: /s:e', 'complete')
+        s.command('defrag e: /sd-', 'complete')
+    for volume, old in zip(volumes, before):
+        volume.check_clean('DEFRAG /S')
+        check(volume.fat().hashes() == old.hashes(), f'sort {volume.path.name}: files changed')
+    fat = volumes[0].fat()
+    sizes = [i['size'] for i in fat.entries() if i['parent'] == fat.find('SUB')['cluster']]
+    check(sizes == sorted(sizes, reverse=True), '/S:S- is not by size')
+    fat = volumes[1].fat()
+    exts = [n.partition('.')[2] for n in short_order(fat, fat.find('SUB')['cluster'])]
+    check(exts == sorted(exts), '/S:E is not by extension')
+    print('PASS: DEFRAG /S by name, extension, date and size on FAT12, FAT16, FAT32 (long names, '
+          'deleted slots, fixed root): contents unchanged, fsck.fat clean.')
+
+
+def defrag_refusals(args, directory):
+    broken = defrag_volume(directory, 'broken', 16, 9)
+    fat = broken.fat()
+    a, b = fat.chain(fat.find('FILE00.DAT')['cluster']), fat.chain(fat.find('FILE01.DAT')['cluster'])
+    fat.set(a[0], b[0])
+    fat.save()
+    good = defrag_volume(directory, 'good', 16, 10)
+    images = [broken.path.read_bytes(), good.path.read_bytes()]
+    with Session(args, directory, 'defrag-refuse', [broken, good]) as s:
+        s.errorlevel_helper()
+        s.command('defrag c:', 'Run SCANDISK first', code=7)
+        s.command('defrag d: > d:\\LOG.TXT', code=4)
+        s.command('type d:\\LOG.TXT', 'Files are open')
+        s.command('del d:\\LOG.TXT')
+        s.command('assign b=d')
+        s.command('defrag b:', 'ASSIGNed', code=4)
+        s.command('assign')
+        s.command('defrag d: /x', 'Invalid switch', code=1)
+        s.command('defrag d: /f /u', 'Invalid switch', code=1)
+        s.command('defrag d: e:', 'Invalid parameter', code=1)
+        s.command('defrag q:', 'Invalid drive specification', code=4)
+        s.command('defrag /?', 'DEFRAG [d:]', code=0)
+    check(broken.path.read_bytes() == images[0], 'DEFRAG wrote to a damaged volume')
+    check(Fat(good.path).hashes().keys() - {'LOG.TXT'} == Fat(good.path).hashes().keys(), 'LOG.TXT left')
+    print('PASS: DEFRAG refuses damaged volumes (7), open files and ASSIGNed drives (4), bad switches (1).')
+
+
+def defrag_boot(args, directory):
+    """DEFRAG A:, the drive the running programs come from."""
+    name = 'defrag-boot'
+    image = Path(directory) / 'fragboot.img'
+    shutil.copyfile(args.image, image)
+    start = struct.unpack_from('<I', image.read_bytes()[:512], 454)[0]
+    fat = Fat(image, start * 512)
+    scramble(fat, 11, keep=('EFI/BOOT/BOOTAA64.EFI',))
+    fat.save()
+    before = Fat(image, start * 512)
+    boot_args = argparse.Namespace(**dict(vars(args), image=image))
+    with Session(boot_args, directory, name) as s:
+        s.errorlevel_helper()
+        s.command('defrag /f /s:n', 'Defragmentation complete', code=0)
+        s.command('chkdsk', 'bytes total disk space', absent=['lost', 'rror'])
+        s.command('defrag /a', '(0%)')
+        s.command('mem', 'bytes')
+        s.command('echo after>AFTER.TXT')
+        s.command('type AFTER.TXT', 'after')
+    check_boot_volume(s.image, 'DEFRAG A:')
+    after = Fat(s.image, start * 512)
+    got = after.hashes()
+    for path, value in before.hashes().items():
+        check(got.get(path) == value, f'DEFRAG A: changed {path}')
+    check(after.chain(after.find('EFI/BOOT/BOOTAA64.EFI')['cluster']) ==
+          before.chain(before.find('EFI/BOOT/BOOTAA64.EFI')['cluster']), 'DEFRAG moved the boot file')
+    # ...and the defragmented disk still boots.
+    boot_args.image = s.image
+    with Session(boot_args, directory, 'defrag-reboot') as s:
+        s.command('ver', 'ARM')
+    print('PASS: DEFRAG /F /S:N on the boot drive A: (every file intact, boot file unmoved, reboots).')
+
+
+def crash_trial(args, directory, trial, sorting):
+    """Kills QEMU at a random moment of a slowed-down DEFRAG."""
+    name = f'crash-{"sort" if sorting else "move"}{trial}'
+    bits = (16, 32, 12)[trial % 3]
+    if sorting:
+        files = [(f'{chr(90 - i % 26)}{i:03d}.DAT', pattern(700 + i, 300)) for i in range(60)]
+        files += [('SUB/' + f'{chr(90 - i % 26)} long name of file {i}.data', pattern(800 + i, 200))
+                  for i in range(60)]
+        volume = Volume(directory, name, bits, files, ['SUB'])
+    else:
+        volume = defrag_volume(directory, name, bits, 20 + trial, count=40)
+    before = Fat(volume.path).hashes()
+    rng = random.Random(1000 * trial + sorting + args.seed)
+    speed = 150 if sorting else 700
+    options = {1: f'file={volume.path},format=raw,if=none,id=d1,throttling.iops-total={speed}'}
+    command = b'defrag c: /u /s:n\r' if sorting else b'defrag c:\r'
+    with Session(args, directory, name, [volume], disk_options=options) as s:
+        mark = len(s.output)
+        s.send(command)
+        s.until(rb'Sorting directories' if sorting else rb'Before: ', mark)
+        end = time.monotonic() + rng.uniform(0.1, 2.5 if sorting else 4.0)
+        while time.monotonic() < end and b'complete' not in s.output[mark:]:
+            s.poll(0.02)
+        interrupted = b'complete' not in s.output[mark:]
+        s.kill()
+    # Whatever the moment: every file is there with the right contents.
+    fat = Fat(volume.path)
+    got = fat.hashes()
+    for path, value in before.items():
+        check(got.get(path) == value, f'{name}: {path} is damaged after a crash')
+    if not sorting:
+        check(got.keys() == before.keys(), f'{name}: files {sorted(set(got) ^ set(before))}')
+        no_cross_links(fat, name)
+        code, text = volume.fsck()
+        for word in ('share clusters', 'free cluster', 'Truncating', 'Duplicate', 'invalid', 'Wrong'):
+            check(word not in text, f'{name}: fsck.fat after a crash:\n{text}')
+    with Session(args, directory, name + '-fix', [volume]) as s:
+        s.command('scandisk c: /autofix', 'ScanDisk found')
+        s.command('scandisk c: /checkonly', 'found no problems')
+    volume.check_clean(f'{name}: after SCANDISK')
+    repaired = Fat(volume.path).hashes()
+    for path, value in before.items():
+        check(repaired.get(path) == value, f'{name}: {path} is damaged after SCANDISK')
+    if sorting:
+        names = [n for n in repaired if not n.endswith('.CHK')]
+        check(sorted(names) == sorted(before), f'{name}: entries left twice: {sorted(set(names) ^ set(before))}')
+    return interrupted
+
+
+def defrag_crash(args, directory, sorting):
+    trials = args.trials
+    hit = sum(crash_trial(args, directory, i, sorting) for i in range(trials))
+    check(hit >= trials // 2, f'only {hit} of {trials} crash trials interrupted DEFRAG')
+    print(f'PASS: DEFRAG{" /S" if sorting else ""} crash safety: QEMU killed during {hit} of {trials} runs, '
+          'every file present with the right contents each time; SCANDISK leaves the volume clean.')
+
+
+# ---------------------------------------------------------------------------
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('image', type=Path)
@@ -667,11 +988,19 @@ def main():
     parser.add_argument('--mode', choices=['native', 'firmware'], default='native',
                         help='firmware: only the checks on A: (extra disks need native mode)')
     parser.add_argument('--only', help='run the sessions whose name contains this')
+    parser.add_argument('--trials', type=int, default=6, help='crash trials of each kind')
+    parser.add_argument('--seed', type=int, default=0, help='varies the crash moments')
     args = parser.parse_args()
     started = time.monotonic()
     with tempfile.TemporaryDirectory(prefix='arm64-disktools-') as directory:
         if args.mode == 'native':
-            sessions = [('scandisk', lambda: scandisk(args, directory)),
+            sessions = [('defrag', lambda: defrag(args, directory)),
+                        ('defrag-sort', lambda: defrag_sort(args, directory)),
+                        ('defrag-refuse', lambda: defrag_refusals(args, directory)),
+                        ('defrag-boot', lambda: defrag_boot(args, directory)),
+                        ('defrag-crash', lambda: defrag_crash(args, directory, False)),
+                        ('defrag-crash-sort', lambda: defrag_crash(args, directory, True)),
+                        ('scandisk', lambda: scandisk(args, directory)),
                         ('scandisk-ask', lambda: scandisk_questions(args, directory)),
                         ('undelete', lambda: undelete_native(args, directory)),
                         ('undelete-boot', lambda: undelete_boot(args, directory, 'native'))]

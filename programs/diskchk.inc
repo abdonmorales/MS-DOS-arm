@@ -499,6 +499,39 @@ chk_entries:
     b 4b
 6:
     stg x20, chk_used_slots     // x20 = the slots before the end mark
+    // Entries past the end mark (an interrupted DEFRAG /S can leave some)
+    // are unused, but a system that grows the directory could revive them.
+    mov x22, x20
+    mov x23, #0                 // found any
+60:
+    ldg x2, g_dir_entries
+    cmp x22, x2
+    b.hs 601f
+    mov x0, x22
+    bl dt_ent
+    ldrb w2, [x0]
+    cbz w2, 602f
+    cmp w2, #0xe5
+    b.eq 602f
+    cbnz x23, 603f
+    mov x23, #1
+    mov x0, x19
+    mov x1, #-1
+    bl chk_set_path
+    mov x0, #CL_ENTRY
+    address x1, msg_past_end
+    bl chk_problem
+    cbz x0, 601f
+    mov x0, x22
+    bl dt_ent
+603:
+    strb wzr, [x0]
+    mov x0, x22
+    bl chk_write_entry
+602:
+    add x22, x22, #1
+    b 60b
+601:
     mov x22, #0                 // slot
     mov x23, #0                 // orphans
 61:
@@ -555,6 +588,9 @@ chk_entries:
     mov x0, x19
     mov x1, x20
     bl chk_set_path
+    ldg x2, chk_minor
+    add x2, x2, #1
+    stg x2, chk_minor
     mov x0, #CL_NAME
     address x1, msg_name
     bl chk_problem
@@ -1526,6 +1562,7 @@ chk_files_open:
 msg_root_chain: .asciz "The root directory's cluster chain is damaged"
 msg_dot_cluster: .asciz "Wrong cluster in a \".\" or \"..\" entry of"
 msg_dot_missing: .asciz "Missing \".\" or \"..\" entry in"
+msg_past_end: .asciz "Entries past the end of the directory"
 msg_orphan: .asciz "Orphaned long name entries in"
 msg_name: .asciz "Invalid file name"
 msg_twice: .asciz "Directory entry appears twice"
@@ -1558,6 +1595,7 @@ chk_counters:
 chk_nitems: .skip 8
 chk_nqueue: .skip 8
 chk_problems: .skip 8
+chk_minor: .skip 8              // of those, harmless to DEFRAG
 chk_fixed: .skip 8
 chk_left: .skip 8
 chk_dirs: .skip 8
