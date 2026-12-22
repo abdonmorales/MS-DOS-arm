@@ -1,16 +1,18 @@
 # Changelog
 
 All notable changes to ARM DOS are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
-[Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/). From 4.0 on, a
+release carries the version of MS-DOS that ARM DOS implements, the one `VER`
+reports. The two releases before that were numbered 0.1.0 and 0.2.0-preview.
 
 ## [Unreleased]
 
-## [0.3.0-preview] - 2026-12-22
+## [4.0-preview] - 2026-12-22
 
-A preview release, tested in QEMU and with unit tests. It was also tried by
-hand in QEMU 11.2 on an Apple M4 Mac mini, sound included. ARM DOS has still
-not been verified running directly on a physical board or Mac.
+A preview release, first published the same day as 0.3.0-preview and
+renumbered to match MS-DOS 4.0. It was tested in QEMU and with unit tests,
+and tried by hand in QEMU 11.2 on an Apple M4 Mac mini, sound included. ARM
+DOS has still not been verified running directly on a physical board or Mac.
 
 ### Added
 
@@ -183,7 +185,7 @@ The first ARM DOS release: MS-DOS 4.0 re-implemented in AArch64 assembly.
   only the MS-DOS 4.0 country tables (`data/country/`) remain. The sources
   stay available in Microsoft's upstream repository.
 
-[Unreleased]: https://github.com/abdonmorales/MS-DOS-arm/compare/v0.3.0-preview...HEAD
-[0.3.0-preview]: https://github.com/abdonmorales/MS-DOS-arm/releases/tag/v0.3.0-preview
+[Unreleased]: https://github.com/abdonmorales/MS-DOS-arm/compare/v4.0-preview...HEAD
+[4.0-preview]: https://github.com/abdonmorales/MS-DOS-arm/releases/tag/v4.0-preview
 [0.2.0-preview]: https://github.com/abdonmorales/MS-DOS-arm/releases/tag/v0.2.0-preview
 [0.1.0]: https://github.com/abdonmorales/MS-DOS-arm/releases/tag/v0.1.0

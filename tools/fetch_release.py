@@ -3,7 +3,7 @@
 
     fetch_release.py                        every asset of the latest release
     fetch_release.py armdos.iso             just the live ISO
-    fetch_release.py --tag v1.0.0 --dest d  a given release, into folder d
+    fetch_release.py --tag v4.0-preview --dest d  a given release, into folder d
 
 Assets go into images/ by default. Every file is checked against the
 release's SHA256SUMS before it is kept; a file already present with the
