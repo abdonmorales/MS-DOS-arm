@@ -96,7 +96,7 @@ user_check_args:
     ldr w20, [x19, #64]         // w8, as dos_call reads it
     cmp w20, #DOS_MAX_FUNCTION
     b.ls 1f
-    // E0h-E5h follow 6Ch in the table (E2h and E5h have empty rows); invalid
+    // E0h-E7h follow 6Ch in the table (some have an empty row); invalid
     // functions take no pointers.
     sub w20, w20, #ARMDOS_DISK_FUNCTION
     cmp w20, #(ARMDOS_LAST_FUNCTION - ARMDOS_DISK_FUNCTION)
@@ -244,6 +244,8 @@ uc_special:
     b.eq uc_e3
     cmp x25, #12
     b.eq uc_e4
+    cmp x25, #13
+    b.eq uc_e7
     b uc_sp_bad
 uc_09:                          // print until '$' or NUL
     mov x0, x9
@@ -481,6 +483,23 @@ uc_e4:                          // PRINT: x1 a name or path, 5: x2 64 bytes
     mov x2, #0
     bl user_string_ok
     b uc_sp_return
+uc_e7:                          // DOSKEY: 4, 5: x2 256 bytes, 6: x1 ASCIIZ
+    cmp x9, #6
+    b.hi uc_sp_ok
+    b.eq 1f
+    cmp x9, #4
+    b.lo uc_sp_ok
+    mov x0, x11
+    mov x1, #256
+    mov x2, #1
+    bl user_range_ok
+    b uc_sp_return
+1:
+    mov x0, x10
+    mov x1, #UC_STRING_MAX
+    mov x2, #0
+    bl user_string_ok
+    b uc_sp_return
 uc_sp_ok:
     mov x0, #0
 uc_sp_return:
@@ -491,7 +510,7 @@ uc_sp_bad:
     b uc_sp_return
 
 .section .rodata
-// Per function 00h-6Ch, then E0h-E5h: two slots of kind, register, a (u16).
+// Per function 00h-6Ch, then E0h-E7h: two slots of kind, register, a (u16).
 uc_table:
     .byte UC_NONE, 0, 0, 0, UC_NONE, 0, 0, 0   // 00h
     .byte UC_NONE, 0, 0, 0, UC_NONE, 0, 0, 0   // 01h
@@ -608,3 +627,5 @@ uc_table:
     .byte UC_SPECIAL, 0, 11, 0, UC_NONE, 0, 0, 0  // E3h
     .byte UC_SPECIAL, 0, 12, 0, UC_NONE, 0, 0, 0  // E4h
     .byte UC_NONE, 0, 0, 0, UC_NONE, 0, 0, 0   // E5h (no pointers)
+    .byte UC_NONE, 0, 0, 0, UC_NONE, 0, 0, 0   // E6h (reserved)
+    .byte UC_SPECIAL, 0, 13, 0, UC_NONE, 0, 0, 0  // E7h
