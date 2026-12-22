@@ -271,8 +271,10 @@ class Session:
         self.mode = mode
         self.output = bytearray()
         self.process = None
+        self.errorlevel_helper()
 
     def mcopy(self, name, data):
+        check(self.process is None, 'the boot disk is in use')
         source = self.directory / f'{self.name}.src'
         source.write_bytes(data)
         subprocess.run(['mcopy', '-o', '-i', self.spec, str(source), '::/' + name], check=True, env=ENV)
@@ -397,7 +399,6 @@ def undelete_native(args, directory):
     fat.save()
     volumes.append(lost)
     with Session(args, directory, 'undelete', volumes) as s:
-        s.errorlevel_helper()
         for letter, volume in zip('CDE', volumes):
             for name in ('FIRST.DAT', '"A Long File Name.document"', 'EXACTLY13.TXT', 'EMPTY.BIN',
                          'SUB\\INNER.TXT'):
@@ -444,9 +445,10 @@ def undelete_native(args, directory):
 def undelete_boot(args, directory, mode):
     """UNDELETE on A: itself."""
     long_data, short_data = pattern(10, 12345), pattern(11, 2222)
-    with Session(args, directory, f'undelete-{mode}', mode=mode) as s:
-        s.mcopy('Undelete Me Please.data', long_data)
-        s.mcopy('GONE.BIN', short_data)
+    s = Session(args, directory, f'undelete-{mode}', mode=mode)
+    s.mcopy('Undelete Me Please.data', long_data)       # before the guest caches the directory
+    s.mcopy('GONE.BIN', short_data)
+    with s:
         s.command('del "Undelete Me Please.data"')
         s.command('del GONE.BIN')
         s.command('undelete *.* /all', 'Undelete Me Please.data', '#ONE.BIN')
@@ -567,7 +569,6 @@ def scandisk(args, directory):
     before = [v.path.read_bytes() for v in volumes]
 
     with Session(args, directory, 'scan-checkonly', volumes) as s:
-        s.errorlevel_helper()
         for letter in 'CDE':
             s.command(f'scandisk {letter}: /checkonly', 'Cross-linked file', 'lost cluster(s)',
                       'Damaged cluster chain', 'Allocation error', 'Wrong cluster in a',
@@ -578,7 +579,6 @@ def scandisk(args, directory):
         check(volume.path.read_bytes() == data, f'/CHECKONLY wrote to {volume.path.name}')
 
     with Session(args, directory, 'scan-fix', volumes) as s:
-        s.errorlevel_helper()
         for letter in 'CDE':
             s.command(f'scandisk {letter}: /autofix /nosummary', 'fixed them all',
                       absent=['bytes total'], code=254)
@@ -631,7 +631,6 @@ def scandisk_questions(args, directory):
     options = {3: f'file={protected.path},format=raw,if=none,id=d3,readonly=on',
                4: f'file=blkdebug:{config}:{surface.path},format=raw,if=none,id=d4'}
     with Session(args, directory, 'scan-ask', volumes, disk_options=options) as s:
-        s.errorlevel_helper()
         ask = rb'\(F\)ix It, \(D\)on\'t Fix It, or e\(X\)it\? '
         before = volume.path.read_bytes()
         s.command('scandisk c:', 'ended before finishing', answers=[(ask, b'x')], code=3)
@@ -790,7 +789,6 @@ def defrag(args, directory):
     volumes += [unfrag, tight]
     before = [Fat(v.path) for v in volumes]
     with Session(args, directory, 'defrag', volumes) as s:
-        s.errorlevel_helper()
         images = [v.path.read_bytes() for v in volumes]
         s.command('defrag c: /a', 'files fragmented', absent=['After:'], code=0)
         for letter in 'CDE':
@@ -832,7 +830,6 @@ def defrag_sort(args, directory):
         volumes.append(volume)
     before = [Fat(v.path) for v in volumes]
     with Session(args, directory, 'defrag-sort', volumes) as s:
-        s.errorlevel_helper()
         for letter in 'CDE':
             s.command(f'defrag {letter}: /u /s:n', 'Sorting directories', 'complete', absent=['Not sorted'], code=0)
     for volume, old in zip(volumes, before):
@@ -869,7 +866,6 @@ def defrag_refusals(args, directory):
     good = defrag_volume(directory, 'good', 16, 10)
     images = [broken.path.read_bytes(), good.path.read_bytes()]
     with Session(args, directory, 'defrag-refuse', [broken, good]) as s:
-        s.errorlevel_helper()
         s.command('defrag c:', 'Run SCANDISK first', code=7)
         s.command('defrag d: > d:\\LOG.TXT', code=4)
         s.command('type d:\\LOG.TXT', 'Files are open')
@@ -899,7 +895,6 @@ def defrag_boot(args, directory):
     before = Fat(image, start * 512)
     boot_args = argparse.Namespace(**dict(vars(args), image=image))
     with Session(boot_args, directory, name) as s:
-        s.errorlevel_helper()
         s.command('defrag /f /s:n', 'Defragmentation complete', code=0)
         s.command('chkdsk', 'bytes total disk space', absent=['lost', 'rror'])
         s.command('defrag /a', '(0%)')
