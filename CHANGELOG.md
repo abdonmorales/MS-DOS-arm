@@ -7,6 +7,12 @@ reports. The two releases before that were numbered 0.1.0 and 0.2.0-preview.
 
 ## [Unreleased]
 
+### Added
+
+- `make new-firmware-test`, also run in CI: the boot tests on the UEFI
+  firmware bundled with QEMU 11.2 (edk2-stable202608), which catches startup
+  hangs that Ubuntu's older firmware does not show.
+
 ## [4.0-preview] - 2026-12-22
 
 A preview release, first published the same day as 0.3.0-preview and
