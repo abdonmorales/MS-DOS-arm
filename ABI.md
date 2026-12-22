@@ -410,8 +410,12 @@ screen). Other subfunctions fail with error 1.
 any directory and with any extension, as in DOS. Handles 3 and 4 start as AUX
 and PRN. AUX shares the console UART; PRN output is discarded until a printer
 target is selected (`PRINTER.SYS`, or `MODE LPT1=COM1`). `CLOCK$` reads and writes six bytes: u16 days since
-1980-01-01, minutes, hours, hundredths, seconds. Raw console input ignores
-scan-only keys and uses ASCII line editing. Ctrl-C read from the console
+1980-01-01, minutes, hours, hundredths, seconds. Cursor, editing
+and function keys arrive as VT220 sequences (`ESC [ A` up, `B` down, `C`
+right, `D` left, `H` home, `F` end, `2~` insert, `3~` delete, `5~`/`6~` page
+up/down; `ESC O P`–`S` F1–F4, `ESC [ 15~` F5, `17~`–`21~` F6–F10, `23~`, `24~`
+F11, F12) from a serial terminal, a USB keyboard and, in firmware mode, the
+firmware's console alike; the ESC key is a lone 1Bh. Ctrl-C read from the console
 calls vector 23h if set (returning `x0=0` continues); otherwise it ends the
 running program with termination type 1. At the shell prompt it discards the
 line.

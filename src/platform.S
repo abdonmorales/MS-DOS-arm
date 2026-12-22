@@ -314,6 +314,8 @@ plat_poll_key:
     frame
     sub sp, sp, #16
 4:
+    bl usb_keyq_pop             // the rest of a special key's sequence
+    cbnz x0, 7f
     address x0, system_table
     ldr x0, [x0]
     ldr x0, [x0, #48]
@@ -322,7 +324,18 @@ plat_poll_key:
     blr x3
     cbnz x0, 5f
     ldrh w0, [sp, #2]
-    cbz w0, 4b                  // scan-only keys have no ASCII form
+    cbnz w0, 7f
+    // A key without a character: queue the bytes the USB keyboard driver
+    // sends for it (cursor and function keys as VT220 sequences, ESC as 1Bh).
+    ldrh w1, [sp]               // EFI scan code
+    cmp w1, #(fw_scan_usage_end - fw_scan_usage)
+    b.hs 4b
+    address x2, fw_scan_usage
+    ldrb w0, [x2, x1]
+    cbz w0, 4b
+    bl usb_kbd_press
+    b 4b
+7:
     add sp, sp, #16
     unframe
 5:
@@ -2306,6 +2319,13 @@ fdt_uart_table:
     .byte 7
     .asciz "amlogic,meson-ao-uart"
     .byte 0
+// EFI scan codes 00h-17h as HID usage codes: up, down, right, left, home, end,
+// insert, delete, page up, page down, F1-F12, ESC.
+fw_scan_usage:
+    .byte 0, 0x52, 0x51, 0x4f, 0x50, 0x4a, 0x4d, 0x49, 0x4c, 0x4b, 0x4e
+    .byte 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45
+    .byte 0x29
+fw_scan_usage_end:
 plat_firmware_message: .asciz "Platform: UEFI firmware services (no native drivers for this board)\r\n"
 
 .section .data

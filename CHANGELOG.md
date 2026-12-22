@@ -6,6 +6,16 @@ All notable changes to ARM DOS are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Firmware mode delivers cursor, editing and function keys as the VT220
+  sequences the native USB keyboard sends, and ESC as 1Bh; both were dropped.
+
+### Fixed
+
+- Releases attach `ARMDOS.EFI` on its own, as the Apple Silicon guide says,
+  and no longer carry test programs or intermediate ROM disks.
+
 ## [0.2.0-preview] - 2026-12-06
 
 A preview release: everything new here is tested in QEMU and unit tests
