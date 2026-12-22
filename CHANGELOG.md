@@ -6,6 +6,12 @@ All notable changes to ARM DOS are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0-preview] - 2026-12-22
+
+A preview release, tested in QEMU and with unit tests. It was also tried by
+hand in QEMU 11.2 on an Apple M4 Mac mini, sound included. ARM DOS has still
+not been verified running directly on a physical board or Mac.
+
 ### Added
 
 - Sound (`src/sound.S`): one PC-speaker-style voice with a background note
@@ -30,6 +36,9 @@ All notable changes to ARM DOS are recorded here. The format follows
 
 ### Fixed
 
+- ARM DOS no longer hangs at startup in native mode with newer EDK2 firmware
+  (edk2-stable202608, as in Homebrew's QEMU 11.2), which flushes FAT volumes
+  when the kernel leaves the firmware.
 - Cursor and function keys no longer type `[A` and the like into a line.
 - Releases attach `ARMDOS.EFI` on its own, as the Apple Silicon guide says,
   and no longer carry test programs or intermediate ROM disks.
@@ -174,6 +183,7 @@ The first ARM DOS release: MS-DOS 4.0 re-implemented in AArch64 assembly.
   only the MS-DOS 4.0 country tables (`data/country/`) remain. The sources
   stay available in Microsoft's upstream repository.
 
-[Unreleased]: https://github.com/abdonmorales/MS-DOS-arm/compare/v0.2.0-preview...HEAD
+[Unreleased]: https://github.com/abdonmorales/MS-DOS-arm/compare/v0.3.0-preview...HEAD
+[0.3.0-preview]: https://github.com/abdonmorales/MS-DOS-arm/releases/tag/v0.3.0-preview
 [0.2.0-preview]: https://github.com/abdonmorales/MS-DOS-arm/releases/tag/v0.2.0-preview
 [0.1.0]: https://github.com/abdonmorales/MS-DOS-arm/releases/tag/v0.1.0
