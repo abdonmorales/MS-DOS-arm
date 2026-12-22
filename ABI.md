@@ -34,7 +34,8 @@ descriptor's service pointer with `blr` and returns from its entry point.
   to the kernel's limit, buffers with their length, FCBs, DTAs, IOCTL
   buffers, `E0h` sector buffers, `E1h` frame buffers up to one 1514-byte
   frame, `E3h` 16- or 32-byte records, `E4h` device names and paths and
-  the 64-byte queue entry buffer; `E2h` takes none). A pointer the program could not use itself ends the program
+  the 64-byte queue entry buffer, `E7h` macros and the 256-byte buffer;
+  `E2h` takes none). A pointer the program could not use itself ends the program
   with `Protection fault: invalid pointer passed to DOS function NNh`
   (termination type 2).
 - Results that pointed into the kernel are copies in the process block:
@@ -50,8 +51,9 @@ define the symbol `__armdos_kernel_access`). It then runs at EL1 as in
 version 2 of this ABI. Only a program started by COMMAND, CONFIG.SYS or
 another kernel-access program gets this mode: a protected program's children
 are always protected, so a program cannot escape by starting one. In ARM DOS
-these use it: APPEND, ASSIGN, BACKUP, CHKDSK, DISKCOMP, DISKCOPY, FORMAT,
-INSTALL (it starts FORMAT), JOIN, LABEL, MEM, RECOVER, RESTORE, SUBST, SYS, DOSTEST. Drivers loaded by
+these use it: APPEND, ASSIGN, BACKUP, CHKDSK, DEFRAG, DISKCOMP, DISKCOPY,
+FORMAT, INSTALL (it starts FORMAT), JOIN, LABEL, MEM, RECOVER, RESTORE,
+SCANDISK, SUBST, SYS, UNDELETE, DOSTEST. Drivers loaded by
 `DEVICE=` always run in the kernel.
 
 Trade-offs: protection is between the kernel and programs, not between
@@ -102,7 +104,7 @@ registers allowed by AAPCS64. All structures are little endian.
 
 Every number from `00h` to `6Ch` is dispatched (DISPATCH.ASM's table, in
 [src/dispatch.S](src/dispatch.S)), plus the ARM DOS extensions `E0h` to
-`E6h`; other numbers above `6Ch` return error 1. A
+`E7h`; other numbers above `6Ch` return error 1. A
 failing call (`x1=1`) is recorded for `59h`. `tools/unit.py` checks that the
 binary's table matches this list.
 
@@ -199,6 +201,7 @@ binary's table matches this list.
 | `E4h` | `x0` subfunction 0–5 | ARM DOS extension: PRINT spooler (below) |
 | `E5h` | None | ARM DOS extension number, reserved: error 1 |
 | `E6h` | `x0` command line | ARM DOS extension: run a COMMAND line (below); `x0` ERRORLEVEL, `x2` 1 if it was `EXIT` |
+| `E7h` | `x0` subfunction 0–6 | ARM DOS extension: command history and macros, for DOSKEY (below) |
 
 Date and time (`src/clock.S`): the clock is loaded from the real-time clock at
 boot, and `2Bh`/`2Dh` (so also `DATE`, `TIME` and `CLOCK$` writes) store it
@@ -271,6 +274,28 @@ to COM1 PRN output goes straight to the serial UART (not the screen or a
 CON driver) ahead of any PRN driver; rerouted to COM2–COM4 it is not taken
 (a write returns 0 bytes).
 Errors: 1 bad subfunction, 87 a value outside these sets.
+
+### Command history and macros (E7h, ARM DOS extension)
+
+What DOS's DOSKEY kept resident ([src/lineedit.S](src/lineedit.S));
+`DOSKEY.EXE` is the user. The history holds the lines typed at the COMMAND
+prompt, macros are run only from there.
+
+| `x0` | Arguments | Result |
+| --- | --- | --- |
+| 0 | None | `x0` 1 while typing replaces text (overstrike), `x2` size of the history buffer, `x3` bytes used, `x4` bytes of macros, `x5` the most they can take |
+| 1 | `x1` 0 insert, 1 overstrike | The mode a line starts with |
+| 2 | None | Forget the history and the macros |
+| 3 | `x1` 256–8192 | Size of the history buffer; the oldest commands go first |
+| 4 | `x1` index (0 the oldest), `x2` 256-byte buffer | The command, `x0` its length (error 18 past the end) |
+| 5 | `x1` index, `x2` 256-byte buffer | The macro as `NAME=text`, `x0` its length (error 18 past the end) |
+| 6 | `x1` `NAME=text`, at most 255 characters | Define or replace a macro; no text removes it. Errors: 2 none to remove, 8 no room, 87 not a macro |
+
+Line input at the keyboard (`0Ah`, `3Fh` from CON, the prompt) is edited with
+the cursor keys, `Home`, `End`, `Ins`, `Del`, Ctrl-Left, Ctrl-Right and Esc;
+the program gets the finished line. Their sequences no longer end up in the
+line; a terminal's cursor report (`ESC [ row ; column R`) still does, without
+the `ESC`. Redirected input is not edited.
 
 ### PRINT spooler (E4h, ARM DOS extension)
 

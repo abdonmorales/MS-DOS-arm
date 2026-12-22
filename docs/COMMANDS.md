@@ -5,7 +5,8 @@ the commands built into COMMAND, the utilities shipped as native `.EXE`
 programs, the batch-file language, `CONFIG.SYS` and the installable
 drivers. ARM BASIC has its own page, [BASIC.md](BASIC.md).
 
-ARM DOS follows MS-DOS 4.0. Where it behaves differently, the entry says
+ARM DOS follows MS-DOS 4.0, with some utilities of MS-DOS 5 and 6 (CHOICE,
+DEFRAG, DELTREE, DOSKEY, EDIT, MOVE, SCANDISK, UNDELETE). Where it behaves differently, the entry says
 so under **Differences**. Some general points first:
 
 - Only native AArch64 programs run. A command name is looked up as typed,
@@ -22,7 +23,8 @@ so under **Differences**. Some general points first:
 - The device names `CON`, `AUX` (also `COM1`), `PRN` (also `LPT1`), `NUL`
   and `CLOCK$` can be used anywhere a file name can, with any extension and
   in any directory.
-- There is no `/?` help switch. `HELP` lists the internal commands.
+- `HELP` lists the internal commands. Only the utilities from MS-DOS 5 and 6
+  have a `/?` help switch.
 
 ## Redirection and pipes
 
@@ -524,6 +526,28 @@ memory summary. `/F` fixes errors (lost chains become `FILEnnnn.CHK` files
 in the root, or are freed); `/V` lists every file. With a file
 specification it also reports whether those files are contiguous.
 
+### CHOICE
+
+```
+CHOICE [/C[:]choices] [/N] [/S] [/T[:]c,nn] [text]
+```
+
+Shows `text[Y,N]?`, waits for one of the choices and ends with its position
+as the ERRORLEVEL (1 for the first), for use in batch files (MS-DOS 6).
+`/C` sets the choices (default `YN`), `/N` hides the list and `?`, `/S`
+tells upper from lower case, `/T:c,nn` chooses `c` after `nn` seconds
+(0-99); `c` must be one of the choices. Other keys beep. Quote a text that
+contains `/`. ERRORLEVEL 255 means an error, including redirected input that
+ends without a choice (with `/T` the default is then taken when the time is
+up); Ctrl-C gives 0.
+
+```
+CHOICE /C:RQ /T:R,10 Run or quit
+IF ERRORLEVEL 2 GOTO END
+```
+
+**Differences:** in firmware mode the console may show the beep as `?`.
+
 ### COMP
 
 ```
@@ -533,6 +557,51 @@ COMP [file1] [file2]
 Compares files byte by byte. `file1` may contain wildcards; `file2` may be
 a directory or a template. Missing names are asked for. It shows up to 10
 mismatches and then asks `Compare more files (Y/N) ?`.
+
+### DEFRAG
+
+```
+DEFRAG [d:] [/F | /U] [/S:order] [/B] [/SKIPHIGH] [/A]
+```
+
+Rearranges a FAT volume (after MS-DOS 6). `/F`, the default, makes every
+file contiguous and moves files towards the start of the disk so that the
+free space is in one piece; `/U` only makes files contiguous and may leave
+gaps. `/S:` sorts the entries of every directory by `N` name, `E`
+extension, `D` date or `S` size, each with a `-` after it for the reverse
+order, for example `/S:EN` or `/S:D-`. `/A` only reports how fragmented the
+volume is. `/B` (restart) and `/SKIPHIGH` are accepted and have no effect.
+
+Directories, hidden and system files, `\EFI\BOOT` and bad clusters are never
+moved, so some gaps can remain. DEFRAG first checks the volume and refuses
+one with errors: run SCANDISK. It also refuses while files are open on the
+drive. Data is copied before the FAT and the directory entry point to it, so
+that a power failure leaves the files intact, at worst with lost clusters
+that SCANDISK frees; keep a backup all the same.
+
+Exit codes: 0 done, 1 bad syntax, 2 no free cluster to work with, 3 stopped
+with Ctrl-C, 4 general error or open files, 5 read error, 6 write error, 7
+errors on the volume, 9 not enough memory.
+
+**Differences:** there is no full-screen map.
+
+### DELTREE
+
+```
+DELTREE [/Y] [d:]path [[d:]path...]
+```
+
+Deletes files, and directories with everything in them, including hidden,
+system and read-only entries (MS-DOS 6). It asks about each name unless
+`/Y`. Wildcards in the last part of a path match files and directories. The
+root, `.`, `..` and any directory that holds some drive's current directory
+(also through `SUBST`) are refused before anything is deleted. A drive
+`JOIN`ed below the tree is left alone. What cannot be deleted (an open file,
+a path longer than DOS allows) is reported and the rest is still deleted.
+ERRORLEVEL 0 when everything named is gone, 1 otherwise.
+
+**Differences:** a name that does not exist is reported and gives
+ERRORLEVEL 1 (DOS 6 said nothing).
 
 ### DISKCOMP, DISKCOPY
 
@@ -549,6 +618,45 @@ disks (ignoring the serial number).
 drives. Here those are the drives of block device drivers (`RAMDRIVE.SYS`,
 `VDISK.SYS`); the boot disk does not qualify. `/1` and `/8` are accepted
 and have no effect.
+
+### DOSKEY
+
+```
+DOSKEY [/REINSTALL] [/BUFSIZE=size] [/MACROS] [/HISTORY]
+       [/INSERT | /OVERSTRIKE] [macroname=[text]]
+```
+
+Lists and changes the command history and the macros (after MS-DOS 5). The
+keys that edit and recall commands are listed under [Keys](#keys); they
+always work, without running DOSKEY first.
+
+| Switch | Effect |
+| --- | --- |
+| `/HISTORY`, `/H` | Lists the commands in memory, the oldest first |
+| `/MACROS`, `/M` | Lists the macros |
+| `/REINSTALL` | Forgets the history and all macros |
+| `/BUFSIZE=size` | Bytes of history to keep, 256 to 8192 (the default) |
+| `/INSERT`, `/OVERSTRIKE` | Whether typing inserts (the default) or replaces; Ins switches it for one line |
+
+`macroname=text` creates a macro, and `macroname=` removes it. Typing the
+name at the prompt runs the text, in which `$1` to `$9` are the arguments,
+`$*` is everything after the name, `$T` separates commands, `$G`, `$L` and
+`$B` stand for `>`, `<` and `|`, and `$$` is a `$`.
+
+```
+A:\>doskey ll=dir $* /p
+A:\>doskey mcd=md $1$tcd $1
+A:\>mcd WORK
+A:\WORK>
+```
+
+A macro goes before a command of the same name; type a space first to get
+the command. Macros run only from the prompt, not in batch files, and a
+macro cannot start another. An `AUTOEXEC.BAT` can define them.
+
+**Differences:** it is part of the kernel and takes no memory. Macros have
+8192 bytes of their own. Typing inserts by default, where MS-DOS replaced.
+Alt+F7 and Alt+F10 are not provided.
 
 ### DOSSHELL
 
@@ -592,7 +700,7 @@ Games=[Games]
 [Games]
 Snake=BASIC SNAKE.BAS
 [-Associations]
-TXT=EDLIN
+TXT=EDIT
 [-Settings]
 ConfirmDelete=1
 ```
@@ -605,6 +713,39 @@ and commands of up to 127 characters, and lists up to 4096 files of a directory.
 **Differences:** no task swapping, mouse, graphics mode, dual file lists or
 file search. The options are saved only along with the program list. Moving a
 read-only file on the same drive is refused; clear the attribute first.
+
+### EDIT
+
+```
+EDIT [d:][path][file]
+```
+
+A full-screen text editor. A file that does not exist is created when it is
+saved. F10 or Esc opens the menus, and Alt with a menu's first letter that
+menu.
+
+| Key | Action |
+| --- | --- |
+| Arrows, Home, End, PgUp, PgDn | Move |
+| Ctrl-T, Ctrl-B | Top, bottom of the file |
+| Ins | Insert or overtype |
+| Del, Backspace | Delete; at the end or start of a line, join lines |
+| F5, then move | Mark a block (F5 again ends it) |
+| Ctrl-X, Ctrl-O (or Ctrl-C), Ctrl-V | Cut, copy, paste the block, or the line when nothing is marked |
+| Ctrl-F, F3 | Find, find again (upper and lower case are the same) |
+| F2 | Save |
+| Ctrl-Q | Quit, asking about unsaved changes |
+| F1 | Lists the keys |
+
+Search > Replace asks at each match (Yes, No, All). The new file is written
+beside the old one and replaces it only once it is complete, so a full disk
+loses nothing. Bytes that are not text are shown as `.` and saved unchanged,
+as are the line endings of the lines you do not touch.
+
+**Differences:** MS-DOS's EDIT was part of QBASIC. This one has no mouse,
+printing or on-line help, and copies with Ctrl-O because Ctrl-C can also
+reach it as the break key. It needs the console: input and output cannot be
+redirected.
 
 ### EDLIN
 
@@ -782,6 +923,34 @@ command | MORE
 Shows standard input a screen (24 lines) at a time, with `-- More --`
 between screens.
 
+### MOVE
+
+```
+MOVE [/Y | /-Y] [d:][path]file1[,[d:][path]file2...] destination
+```
+
+Moves files (wildcards and a comma-separated list are allowed) or renames a
+directory (MS-DOS 6). Each file is shown as
+`a:\x\f.txt => a:\y\f.txt [ok]`. Several files need a directory as the
+destination; MOVE offers to make it. A directory may also be moved into
+another one on the same drive, but not into itself, not to another drive,
+and not while it holds a drive's current directory.
+
+On the same drive a file is renamed. To another drive it is copied with its
+date, time and attributes, and the source is deleted only after every write
+and the close have succeeded. A file that is being overwritten is kept under
+a temporary name (`~Mnn.$$$`) until its replacement is complete, so a full
+disk or an error leaves both files as they were; a file is never moved onto
+itself. Overwriting is confirmed (`Yes/No/All`) unless `/Y` is given or
+`COPYCMD` contains `/Y`; `/-Y` always asks. Read-only destinations are
+refused; hidden and system files are not matched. ERRORLEVEL 0 when
+everything was moved, 1 otherwise (also when you answer No).
+
+**Differences:** DOS 6.22 did not ask before overwriting in batch files; a
+program cannot tell, so use `/Y` there. Overwriting across drives needs room
+for both files for a moment. If the destination is typed as the 8.3 alias of
+a long name, the new file gets the name as typed.
+
 ### PRINT
 
 ```
@@ -841,6 +1010,38 @@ only files changed since the backup (or deleted), `/N` only files that no
 longer exist. Dates, times and attributes come back; missing directories
 are created.
 
+### SCANDISK
+
+```
+SCANDISK [d: | /ALL] [/AUTOFIX | /CHECKONLY] [/SURFACE] [/NOSAVE] [/NOSUMMARY]
+```
+
+Checks a FAT volume (after MS-DOS 6.2): media descriptor, that the FAT
+copies are identical, the directory structure (damaged chains, loops,
+invalid clusters, `.` and `..`, sizes against chain lengths, cross-linked
+files, orphaned long-name entries, duplicated entries, invalid names), lost
+clusters and, on FAT32, the free-space count. `/SURFACE` also reads every
+data cluster and marks unreadable free ones bad. `/ALL` checks every local
+drive.
+
+Without `/AUTOFIX` or `/CHECKONLY` it asks `(F)ix It, (D)on't Fix It, or
+e(X)it?` once for each kind of problem; the answer covers the later ones of
+that kind. `/AUTOFIX` fixes everything, `/CHECKONLY` writes nothing. Lost
+chains become `\FILEnnnn.CHK` files, or are freed with `/NOSAVE`. A
+cross-linked file gets its own copy of the shared clusters, or is truncated
+when there is no space. When the FAT copies differ, the one the directory
+tree agrees with best is used (the first on a tie).
+
+Exit codes: 0 no problems, 1 bad syntax, 2 cannot check (drive, memory,
+disk error), 3 ended by the user, 254 problems found and all fixed, 255
+problems left.
+
+Limits: nothing is changed while files are open on the drive (including
+output redirected to it). Invalid and duplicate names are reported, not
+repaired, as are unreadable clusters that hold data (no data is moved off
+them). There is no undo disk. Volumes are limited by memory to roughly a
+million clusters.
+
 ### SORT
 
 ```
@@ -879,6 +1080,31 @@ TREE [d:][path] [/F] [/A]
 
 Draws the directory structure with code page 437 line characters, or plain
 ASCII with `/A`. `/F` also lists the files in each directory.
+
+### UNDELETE
+
+```
+UNDELETE [d:][path][filename] [/LIST] [/ALL] [/DT]
+```
+
+Recovers deleted files on a FAT volume (after MS-DOS 6, "DOS method" only).
+`/LIST` shows the deleted entries that match, each as "can be recovered",
+"some clusters lost" or "destroyed". Otherwise it asks `Undelete (Y/N)?`
+and then for the first character of the name. When the long name survived
+and its checksum agrees, the long name comes back and no character is asked
+for. `/ALL` recovers everything recoverable without asking, using `#`, `%`,
+`&`, a digit or a letter where the first character is unknown. `/DT` is
+accepted, but Delete Tracker and Delete Sentry are not provided.
+
+Limits: a file is assumed to have been contiguous. It is recovered only if
+the whole run of clusters from its old start is free; a fragmented file, or
+one whose space was reused, is skipped or (if it was fragmented and the run
+happens to be free) comes back with wrong contents, so check what you
+recover. Deleted directories are listed but not recovered. A long name whose
+length is a multiple of 13 characters, or whose first slots were reused, can
+come back cut short. Long names with non-ASCII characters are shown with
+`_`. On FAT32, entries deleted by systems that clear the high cluster word
+cannot be recovered correctly.
 
 ### XCOPY
 
@@ -1028,11 +1254,32 @@ source, `drivers/testdrv.S`, is the smallest driver example.
 
 ## Keys
 
+These edit every line typed at the console, at the prompt and in programs
+that read a line from DOS:
+
 | Key | Effect |
 | --- | --- |
-| Backspace | Deletes the last character of the line |
+| Left, Right, Home, End | Move in the line |
+| Ctrl-Left, Ctrl-Right | Move by words |
+| Backspace, Del | Delete the character before, at the cursor |
+| Ins | Switches between inserting and replacing, for this line |
+| Esc | Clears the line |
 | Ctrl-C | At the prompt, discards the line. In a program, ends it (unless it installed a Ctrl-C handler) |
 | Ctrl-Z, ENTER | End of file when copying from CON |
 
-**Differences:** the console is a serial terminal. There are no function-key
-template editing keys (F1-F6) and no scan codes.
+These work at the prompt only; see [DOSKEY](#doskey):
+
+| Key | Effect |
+| --- | --- |
+| Up, Down | The previous, next command |
+| PgUp, PgDn | The oldest, newest command |
+| F1, F3 | Copy one character, the rest of the previous command |
+| F7 | Lists the history with numbers |
+| F8 | The last command that starts with what is before the cursor; again for the one before |
+| F9 | Asks for the number of a command |
+
+A line longer than the screen is shown on a row of its own that scrolls
+sideways once you move back in it.
+
+**Differences:** keys arrive as a terminal's VT220 sequences; there are no
+scan codes. F2, F4, F5 and F6 of the DOS template are not provided.
