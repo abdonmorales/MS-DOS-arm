@@ -61,6 +61,8 @@ def editing(g):
     # Keys with no meaning here type nothing.
     g.shows('ab', keys=b'a\x1b[15~\x1b[24~\x1bOS\tb')
     g.shows('', keys=ESC)
+    # Enter right behind an unfinished sequence is still Enter.
+    g.run(b'\n[\n', keys=b'echo \x1b[')
     # SS3 cursor keys, as a terminal in application mode sends them.
     g.shows('xab', 1, keys=b'ab\x1bOD\x1bODx')
     g.shows('', keys=ESC)
@@ -180,6 +182,11 @@ def macros(g):
         g.fail(f'/MACROS: {text!r}')
     g.command('doskey ver=')
     g.command('ver', b'ARM DOS')
+    g.command('doskey set=echo macro')              # SET=... is not the macro
+    g.command('set', b'\nmacro\n')
+    if b'macro' in g.command('set=x'):
+        g.fail('SET=x ran the macro SET')
+    g.command('doskey set=')
     g.command('doskey ver=', b'Macro not found')
     g.command('doskey two=echo three')              # replaces it
     g.command('two', b'\nthree\n')
@@ -235,9 +242,11 @@ def programs(g):
     g.send(b'\x1a')
     g.until(b'1 File(s) copied\nA:\\>', since)
     g.command('type C.TXT', b'\nworld\n')
-    # Ctrl-C drops the line; editing goes on after the mark.
-    g.shows('gone^C', keys=b'gone\x03')
-    g.shows('gone^Cecho b', 11, keys=b'echo ab' + LEFT + BS)
+    # Ctrl-C drops the line and prompts again.
+    since = g.mark()
+    g.shows('', keys=b'gone\x03')
+    g.until(b'gone^C\nA:\\>', since)
+    g.shows('echo b', 5, keys=b'echo ab' + LEFT + BS)
     g.run(b'\nb\n')
     # Escape sequences in a file are not keys.
     g.command('prompt $e[1m$p$g')

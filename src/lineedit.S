@@ -173,7 +173,14 @@ rl_cancel:                      // ^C discards the line, as COMMAND does
     bl puts
     address x9, hist_used
     ldr x27, [x9]
-    b rl_restart
+    cmp x22, #RL_PROMPT
+    b.ne rl_restart
+    address x0, newline
+    bl puts
+    mov x21, #0
+    mov x23, #0
+    bl rl_reprompt
+    b rl_next
 rl_done:
     mov x2, #0
 rl_finish:
@@ -798,7 +805,8 @@ rl_key_csi:
     b.hs 3f
 2:
     bl rl_peek
-    cbnz x0, 1b
+    cmp w0, #32                 // Enter or ^C is a key of its own
+    b.hs 1b
     mov x0, #KEY_REPORT         // it stops short: typed text after all
     b 9b
 3:
@@ -1045,7 +1053,8 @@ hist_shrink:
 // Macros: NUL-terminated "NAME=text" strings in macro_text, in the order
 // they were defined.
 
-// x0 = name, ended by a blank, '=' or NUL. Returns x0 = the macro, 0 if none.
+// x0 = name, ended by a blank or NUL, or with x1 = 1 also by '=' (at the
+// prompt "PATH=A:\" is not the macro PATH). Returns x0 = the macro, 0 if none.
 macro_find:
     address x9, macro_text
     address x10, macro_used
@@ -1077,7 +1086,8 @@ macro_find:
     cmp w12, #9
     b.eq 7f
     cmp w12, #'='
-    b.eq 7f
+    b.ne 4f
+    cbnz x1, 7f
 4:
     ldrb w12, [x9], #1
     cbnz w12, 4b
@@ -1095,6 +1105,7 @@ shell_run_typed:
     frame
     stp x19, x20, [sp, #-16]!
     mov x19, x0
+    mov x1, #0
     bl macro_find
     cbz x0, 3f
     mov x1, x19
@@ -1410,6 +1421,7 @@ doskey_define:
 41:
     mov x20, x10
     mov x0, x19
+    mov x1, #1
     bl macro_find
     address x13, macro_used
     ldr x14, [x13]
@@ -1492,6 +1504,8 @@ con_track:
 1:
     cmp w10, #13
     b.eq 2f
+    cmp w10, #9
+    b.eq 10f
     cmp w10, #27
     b.eq 4f
     cmp w10, #8
@@ -1502,6 +1516,11 @@ con_track:
     ret
 2:
     str xzr, [x11]
+    ret
+10:
+    orr x12, x12, #7            // the next tab stop
+    add x12, x12, #1
+    str x12, [x11]
     ret
 4:
     mov x10, #1
