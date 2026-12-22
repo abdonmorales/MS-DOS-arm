@@ -223,11 +223,16 @@ def main():
                 raise RuntimeError(f'background PLAY took {spent:.2f} s')
             for hz, ms in [(220, 500), (247, 500), (1000, 494), (800, 250)]:
                 note(hz, ms)
-            time.sleep(2.2)
+            # The music, then again a silent second: with idle time to make up
+            # for, the WAV writer swallows the first note at once, and a slow
+            # host is then late with the second.
+            time.sleep(3.4)
             # More than 64 notes: BASIC waits for room in the queue.
             machine.basic('PLAY "MF": FOR I = 1 TO 50: SOUND 300 + 300 * (I MOD 2), 1: NEXT')
             for index in range(50):
-                note(300 if index % 2 else 600, -54 if index else 54)
+                # From the third on without a gap: starting the stream also
+                # fills QEMU's own buffer faster than real time.
+                note(300 if index % 2 else 600, -54 if index > 1 else 54)
             time.sleep(0.5)
             # Ctrl-C ends a long note at once; SOUND n, 0 ends one too.
             machine.send(b'SOUND 2000, 60: PLAY "MFP1"\r')
