@@ -181,6 +181,20 @@ snd_stop:
     mov x1, #0
     unframe
 
+// Before the machine or the kernel stops: nothing keeps sounding, and the
+// device lets go of the kernel's memory.
+snd_shutdown:
+    frame
+    bl snd_stop
+    ldv x0, snd_driver
+    cmp x0, #SND_VIRTIO
+    b.ne 1f
+    snd_lock
+    bl snd_give_up              // keeps x15
+    snd_unlock
+1:
+    unframe
+
 // x0 = notes not finished (queued or being generated), x2 = 1 while
 // anything can still be heard.
 snd_status:
@@ -205,8 +219,7 @@ snd_status:
     unframe
 
 // ---------------------------------------------------------------------------
-// The bell. w0 = 7, from plat_putc; keeps x0-x18 as console
-// output does. With virtio-sound the byte ends here, else the terminal at
+// The bell. w0 = 7, from putc (console output); keeps x0-x18. With virtio-sound the byte ends here, else the terminal at
 // the other end of the UART would ring as well.
 snd_putc_bell:
     stp x29, x30, [sp, #-176]!
@@ -249,7 +262,7 @@ snd_putc_bell:
     ldr x1, [sp, #168]
     ldp x29, x30, [sp], #176
     cmp x1, #SND_VIRTIO
-    b.ne plat_putc_raw
+    b.ne putc_raw
     ret
 
 // ---------------------------------------------------------------------------

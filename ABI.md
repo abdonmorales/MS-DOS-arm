@@ -286,10 +286,10 @@ plays in the background ([src/sound.S](src/sound.S)). ARM BASIC's `BEEP`,
 
 Errors: 1 bad subfunction, 87 a frequency of 1–19 Hz or a bad duration,
 170 the queue is full (try again). Without a sound device notes still take
-their time, silently. Status can drop to 0 up to 60 ms before the last note
+their time, silently. Status can drop to 0 up to 90 ms before the last note
 has been heard, so notes queued then follow without a gap. Notes outlive the
-program that queued them, except one ended by Ctrl-C. Writing 07h to the
-console queues an 800 Hz, 200 ms beep; it is also sent to the terminal
+program that queued them, except one ended by Ctrl-C. Writing 07h to
+CON (not AUX or PRN) queues an 800 Hz, 200 ms beep; it is also sent to the terminal
 unless virtio-sound plays it. Where there is no timer tick (firmware mode,
 the Raspberry Pi) the queue advances only at DOS calls and while the console
 waits for a key.

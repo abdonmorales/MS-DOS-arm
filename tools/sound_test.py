@@ -197,6 +197,9 @@ def main():
             text, _ = machine.command('type BELL.TXT')
             if b'ding dong' not in text or b'\x07' in text:
                 raise RuntimeError(f'the bell characters were not taken: {text!r}')
+            # To AUX 07h is data: it goes down the line and nothing beeps.
+            if b'ding\x07\x07 dong' not in machine.command('copy /b BELL.TXT AUX')[0]:
+                raise RuntimeError('AUX lost the 07h bytes')
             for _ in range(2):
                 note(800, 200)
                 note(0, 50)
@@ -243,6 +246,12 @@ def main():
                         'PLAY "O7"', 'PLAY "N85"'):
                 if b'Illegal function call' not in machine.basic(bad)[0]:
                     raise RuntimeError(f'{bad} was accepted')
+            machine.command('system')
+            # Leaving BASIC ends a note that is still playing.
+            note(500, None)
+            machine.command('basic', b'Ok\n')
+            machine.basic('SOUND 500, 600')
+            time.sleep(0.4)
             machine.command('system')
         finally:
             machine.quit()

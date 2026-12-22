@@ -18,9 +18,6 @@
 
 // w0 = byte.
 plat_putc:
-    cmp w0, #7                  // BEL: the speaker (src/sound.S)
-    b.eq snd_putc_bell
-plat_putc_raw:
     adrp x1, platform_native
     ldr x1, [x1, :lo12:platform_native]
     cbz x1, 2f
@@ -375,6 +372,7 @@ plat_clear_screen:
 
 // Power off (native) or return status to firmware (caller's job otherwise).
 plat_shutdown:
+    bl snd_shutdown             // before interrupts, and so the tick, stop
     msr daifset, #2             // no interrupts into the firmware's reset
     address x0, system_table
     ldr x0, [x0]
