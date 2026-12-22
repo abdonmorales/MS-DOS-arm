@@ -647,6 +647,7 @@ plat_rom_native:
 13:
     bl plat_find_disk
     cbnz x0, plat_fail
+    bl plat_no_firmware_flush   // the firmware's virtio queues are gone
 12:
     bl vnet_probe               // virtio-net, if any (src/vnet.S)
     bl snd_probe                // virtio-sound, if any (src/sound.S)
@@ -805,6 +806,50 @@ plat_dead:
     address x0, plat_disk_lost
     bl puts
     b plat_shutdown
+
+// plat_find_disk resets virtio disks that the firmware still drives. Newer
+// EDK2 (edk2-stable202608, in Homebrew's QEMU 11.2) flushes mounted FAT
+// volumes in ExitBootServices, and its virtio driver then waits forever on
+// its old queue. It skips the flush for media without a write cache, so
+// clear WriteCaching on every whole disk. ARM DOS has written nothing yet.
+plat_no_firmware_flush:
+    enter
+    sub sp, sp, #32
+    address x19, boot_services
+    ldr x19, [x19]
+    mov x0, #2                  // ByProtocol
+    address x1, block_io_guid
+    mov x2, #0
+    mov x3, sp                  // count
+    add x4, sp, #8              // handles
+    ldr x5, [x19, #312]         // LocateHandleBuffer
+    blr x5
+    cbnz x0, 3f
+    ldp x20, x21, [sp]
+    mov x22, #0
+1:
+    cmp x22, x20
+    b.hs 2f
+    ldr x0, [x21, x22, lsl #3]
+    add x22, x22, #1
+    address x1, block_io_guid
+    add x2, sp, #16
+    ldr x3, [x19, #152]         // HandleProtocol
+    blr x3
+    cbnz x0, 1b
+    ldr x9, [sp, #16]
+    ldr x9, [x9, #8]            // EFI_BLOCK_IO_MEDIA
+    ldrb w10, [x9, #6]          // LogicalPartition: flushes its whole disk
+    cbnz w10, 1b
+    strb wzr, [x9, #8]          // WriteCaching
+    b 1b
+2:
+    mov x0, x21
+    ldr x3, [x19, #72]          // FreePool
+    blr x3
+3:
+    add sp, sp, #32
+    leave
 
 // x0 = page count. Returns x0 = address or 0 (EfiLoaderData pages).
 plat_alloc_pages:
