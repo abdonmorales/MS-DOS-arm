@@ -47,6 +47,14 @@ sound-test: image
 smoke-el2: image
 	$(PYTHON) tools/smoke.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --el2 --log $(BUILD)/smoke-el2.log
 
+# The boot tests again on the newer UEFI firmware that QEMU 11.2 bundles (the
+# Ubuntu package is EDK2 2024.02): it once hung ARM DOS in ExitBootServices.
+NEW_FIRMWARE ?= $(BUILD)/edk2-qemu-11.2.0.fd
+.PHONY: new-firmware-test
+new-firmware-test: image iso
+	$(if $(filter file,$(origin NEW_FIRMWARE)),$(PYTHON) tools/qemu_firmware.py $(NEW_FIRMWARE))
+	$(MAKE) smoke smoke-el2 smoke-firmware iso-test FIRMWARE=$(NEW_FIRMWARE)
+
 check: unit pi-test
 	$(MAKE) smoke
 

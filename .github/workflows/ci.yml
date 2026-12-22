@@ -135,6 +135,23 @@ jobs:
           path: build/*.log
           if-no-files-found: ignore
 
+  # Boot tests on the newer firmware bundled with QEMU 11.2 (downloaded,
+  # pinned by checksum), which has hung at startup where Ubuntu's did not.
+  new-firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup
+      - run: make new-firmware-test
+      - name: Upload build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: logs-new-firmware
+          path: build/*.log
+          if-no-files-found: ignore
+
   pi-test:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
