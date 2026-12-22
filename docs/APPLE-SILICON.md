@@ -23,7 +23,8 @@ whenever it finds no native console UART or disk it can drive.
 
 ```sh
 brew install qemu
-python3 tools/run.py --iso latest --disk armdos-disk.img
+python3 tools/fetch_release.py --tag v4.0-preview armdos.iso
+python3 tools/run.py --iso images/armdos.iso --disk armdos-disk.img
 ```
 
 On an Apple Silicon Mac `run.py` uses `-accel hvf -cpu host` automatically
