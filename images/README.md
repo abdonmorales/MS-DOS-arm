@@ -23,7 +23,7 @@ The easy way, from a clone of the repository (Python 3, no other tools):
 ```sh
 python3 tools/fetch_release.py armdos.iso      # just the live ISO
 python3 tools/fetch_release.py                 # every asset
-python3 tools/fetch_release.py --tag v1.0.0    # a specific release
+python3 tools/fetch_release.py --tag v4.0-preview  # a specific release
 python3 tools/run.py --iso images/armdos.iso --disk armdos-disk.img
 ```
 
