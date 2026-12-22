@@ -550,6 +550,62 @@ drives. Here those are the drives of block device drivers (`RAMDRIVE.SYS`,
 `VDISK.SYS`); the boot disk does not qualify. `/1` and `/8` are accepted
 and have no effect.
 
+### DOSSHELL
+
+```
+DOSSHELL [/T | /G]
+```
+
+A full-screen file manager and program launcher in the manner of the MS-DOS
+5.0 and 6.x Shell: a drive bar, the directory tree, the file list, and a list
+of programs. It is an original program and needs 80 columns by 25 lines. `/T` draws
+with ASCII characters, `/G` with code page 437 line characters; by default
+it uses the latter only on a screen, not on a serial terminal.
+
+| Key | Effect |
+| --- | --- |
+| Tab, Shift+Tab | Next or previous area |
+| Arrows, PgUp, PgDn, Home, End | Move; a letter jumps to the next name that starts with it |
+| Enter | Opens the drive, file or program. A data file starts the program associated with its extension |
+| Space | Selects or deselects a file; file commands then work on all selected files |
+| `+` `*` `-` | In the tree: expand one level, expand the branch, collapse |
+| F1, F3, F5, F10 | Help, exit, refresh, menus |
+| F7, F8, Del | Move, copy, delete |
+| F9 | Views the file (`H` switches between text and hexadecimal) |
+| Shift+F9 | Command prompt; `EXIT` returns to the Shell |
+
+The menus add renaming, attributes, creating directories, printing, running a
+command line, the sort order and name pattern of the file list, and whether to
+confirm deleting and replacing.
+
+The program list is `DOSSHELL.INI`, in the directory that the `DOSSHELL`
+variable names or else in the root of the boot drive. Without the file there
+is a built-in list. New, Properties and Delete in the program list's File menu
+write the file and keep the previous one as `DOSSHELL.BAK`. It can also be
+edited by hand:
+
+```
+[Main]
+Command Prompt=COMMAND
+Find a word=FIND "%1" NOTES.TXT
+Games=[Games]
+[Games]
+Snake=BASIC SNAKE.BAS
+[-Associations]
+TXT=EDLIN
+[-Settings]
+ConfirmDelete=1
+```
+
+`[Main]` is the first list. An entry whose command is `[Name]` opens the group
+of that name. The Shell asks for parameters before it runs a command with `%1`
+and puts them there. It keeps up to 128 entries in 16 groups, with titles
+and commands of up to 127 characters, and lists up to 4096 files of a directory.
+
+**Differences:** no task swapping, mouse, graphics mode, dual file lists or
+file search. The options are saved only along with the program list. Moving a
+read-only file on the same drive is refused; clear the attribute first.
+
 ### EDLIN
 
 ```
