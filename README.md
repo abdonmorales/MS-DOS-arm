@@ -196,6 +196,7 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `make unit` | Host-side unit tests in about 6 seconds: kernel routines run in the Unicorn emulator (`pip install unicorn`) against Python references, and the device tree parser against trees built by `dtc` (device-tree-compiler; skipped without it) |
 | `make smoke` | Boots the test image in QEMU and checks about 330 console commands in native mode, then `fsck.fat` on the disk; then a second boot with five more virtio-blk disks (MBR with an extended partition, GPT, corrupt tables, a blank disk) checks `DIR`, `COPY` across drives, `CHKDSK` and a native `INSTALL`, and runs `fsck.fat` on every volume |
 | `make smoke-firmware` | The same checks with ACPI hidden, so the kernel stays in firmware mode |
+| `make util-test` | The MS-DOS 5 and 6 utilities: MOVE, DELTREE, CHOICE, EDIT, DOSKEY and the line editor in native and firmware mode; UNDELETE, SCANDISK and DEFRAG on FAT12/16/32 volumes damaged on purpose, with writes cut off in the middle, checked on the host with `fsck.fat` |
 | `make fat-test` | Stress-tests `src/fat.S` on FAT12/16/32 images under `qemu-aarch64` (needs `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross`, `qemu-user`) |
 | `make pi-test` | The Pi SD-card (SDHCI) and UART drivers, bare metal on QEMU `raspi3b`, plus the driver's ADMA2/SDMA paths on QEMU `xlnx-zcu102` |
 | `make pi4-test` | The same driver on the Pi 4's EMMC2 on QEMU `raspi4b`; needs QEMU 9.0 or later (`QEMU_PI4=/path/to/qemu-system-aarch64`, default `.qemu/build/`), otherwise prints SKIP |
@@ -313,10 +314,11 @@ GW-BASIC messages (`Syntax error in 20`).
 native mode and returns to UEFI in firmware mode.
 
 **Utilities** (each a native `NAME.EXE`): `APPEND`, `ASSIGN`, `ATTRIB`,
-`BACKUP`, `CHKDSK`, `COMP`, `DISKCOMP`, `DISKCOPY`, `EDLIN`, `FC`, `FIND`,
-`FORMAT`, `JOIN`, `LABEL`, `MEM`, `MODE`, `MORE`, `PRINT`, `RECOVER`,
-`REPLACE`, `RESTORE`, `SORT`, `SUBST`, `SYS`, `TREE` and `XCOPY`, plus
-`INSTALL` and `BASIC`.
+`BACKUP`, `CHKDSK`, `CHOICE`, `COMP`, `DEFRAG`, `DELTREE`, `DISKCOMP`,
+`DISKCOPY`, `DOSKEY`, `EDIT`, `EDLIN`, `FC`, `FIND`, `FORMAT`, `JOIN`,
+`LABEL`, `MEM`, `MODE`, `MORE`, `MOVE`, `PRINT`, `RECOVER`, `REPLACE`,
+`RESTORE`, `SCANDISK`, `SORT`, `SUBST`, `SYS`, `TREE`, `UNDELETE` and
+`XCOPY`, plus `INSTALL` and `BASIC`.
 
 **Drivers and `CONFIG.SYS`:** `BREAK`, `BUFFERS`, `COUNTRY`, `DEVICE`,
 `FCBS`, `FILES`, `INSTALL`, `LASTDRIVE`, `REM`, `SHELL` and `STACKS`.
@@ -325,7 +327,7 @@ reassignment over the serial terminal), `RAMDRIVE.SYS` and `VDISK.SYS` (RAM
 disks) and `PRINTER.SYS` (PRN to the serial line). `COUNTRY.SYS` gives
 `COUNTRY=` and `CHCP` the DOS 4.0 countries and code pages.
 
-**Shell features:** quoted paths, drive letters and DOS device names (`CON`,
+**Shell features:** command-line editing, history and macros (`DOSKEY`); quoted paths, drive letters and DOS device names (`CON`,
 `AUX`, `PRN`, `NUL`, `CLOCK$`); `DIR` in the DOS 4.0 layout with `/W` and
 `/P`; wildcard `COPY`, `DEL` and `REN` with rename templates; VFAT long
 names; `<`, `>`, `>>` and pipes; and batch files with `%0`-`%9`, `%NAME%`,

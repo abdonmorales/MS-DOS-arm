@@ -5,7 +5,8 @@ the commands built into COMMAND, the utilities shipped as native `.EXE`
 programs, the batch-file language, `CONFIG.SYS` and the installable
 drivers. ARM BASIC has its own page, [BASIC.md](BASIC.md).
 
-ARM DOS follows MS-DOS 4.0. Where it behaves differently, the entry says
+ARM DOS follows MS-DOS 4.0, with some utilities of MS-DOS 5 and 6 (CHOICE,
+DEFRAG, DELTREE, DOSKEY, EDIT, MOVE, SCANDISK, UNDELETE). Where it behaves differently, the entry says
 so under **Differences**. Some general points first:
 
 - Only native AArch64 programs run. A command name is looked up as typed,
@@ -22,7 +23,8 @@ so under **Differences**. Some general points first:
 - The device names `CON`, `AUX` (also `COM1`), `PRN` (also `LPT1`), `NUL`
   and `CLOCK$` can be used anywhere a file name can, with any extension and
   in any directory.
-- There is no `/?` help switch. `HELP` lists the internal commands.
+- `HELP` lists the internal commands. Only the utilities from MS-DOS 5 and 6
+  have a `/?` help switch.
 
 ## Redirection and pipes
 
@@ -556,6 +558,33 @@ Compares files byte by byte. `file1` may contain wildcards; `file2` may be
 a directory or a template. Missing names are asked for. It shows up to 10
 mismatches and then asks `Compare more files (Y/N) ?`.
 
+### DEFRAG
+
+```
+DEFRAG [d:] [/F | /U] [/S:order] [/B] [/SKIPHIGH] [/A]
+```
+
+Rearranges a FAT volume (after MS-DOS 6). `/F`, the default, makes every
+file contiguous and moves files towards the start of the disk so that the
+free space is in one piece; `/U` only makes files contiguous and may leave
+gaps. `/S:` sorts the entries of every directory by `N` name, `E`
+extension, `D` date or `S` size, each with a `-` after it for the reverse
+order, for example `/S:EN` or `/S:D-`. `/A` only reports how fragmented the
+volume is. `/B` (restart) and `/SKIPHIGH` are accepted and have no effect.
+
+Directories, hidden and system files, `\EFI\BOOT` and bad clusters are never
+moved, so some gaps can remain. DEFRAG first checks the volume and refuses
+one with errors: run SCANDISK. It also refuses while files are open on the
+drive. Data is copied before the FAT and the directory entry point to it, so
+that a power failure leaves the files intact, at worst with lost clusters
+that SCANDISK frees; keep a backup all the same.
+
+Exit codes: 0 done, 1 bad syntax, 2 no free cluster to work with, 3 stopped
+with Ctrl-C, 4 general error or open files, 5 read error, 6 write error, 7
+errors on the volume, 9 not enough memory.
+
+**Differences:** there is no full-screen map.
+
 ### DELTREE
 
 ```
@@ -589,6 +618,78 @@ disks (ignoring the serial number).
 drives. Here those are the drives of block device drivers (`RAMDRIVE.SYS`,
 `VDISK.SYS`); the boot disk does not qualify. `/1` and `/8` are accepted
 and have no effect.
+
+### DOSKEY
+
+```
+DOSKEY [/REINSTALL] [/BUFSIZE=size] [/MACROS] [/HISTORY]
+       [/INSERT | /OVERSTRIKE] [macroname=[text]]
+```
+
+Lists and changes the command history and the macros (after MS-DOS 5). The
+keys that edit and recall commands are listed under [Keys](#keys); they
+always work, without running DOSKEY first.
+
+| Switch | Effect |
+| --- | --- |
+| `/HISTORY`, `/H` | Lists the commands in memory, the oldest first |
+| `/MACROS`, `/M` | Lists the macros |
+| `/REINSTALL` | Forgets the history and all macros |
+| `/BUFSIZE=size` | Bytes of history to keep, 256 to 8192 (the default) |
+| `/INSERT`, `/OVERSTRIKE` | Whether typing inserts (the default) or replaces; Ins switches it for one line |
+
+`macroname=text` creates a macro, and `macroname=` removes it. Typing the
+name at the prompt runs the text, in which `$1` to `$9` are the arguments,
+`$*` is everything after the name, `$T` separates commands, `$G`, `$L` and
+`$B` stand for `>`, `<` and `|`, and `$$` is a `$`.
+
+```
+A:\>doskey ll=dir $* /p
+A:\>doskey mcd=md $1$tcd $1
+A:\>mcd WORK
+A:\WORK>
+```
+
+A macro goes before a command of the same name; type a space first to get
+the command. Macros run only from the prompt, not in batch files, and a
+macro cannot start another. An `AUTOEXEC.BAT` can define them.
+
+**Differences:** it is part of the kernel and takes no memory. Macros have
+8192 bytes of their own. Typing inserts by default, where MS-DOS replaced.
+Alt+F7 and Alt+F10 are not provided.
+
+### EDIT
+
+```
+EDIT [d:][path][file]
+```
+
+A full-screen text editor. A file that does not exist is created when it is
+saved. F10 or Esc opens the menus, and Alt with a menu's first letter that
+menu.
+
+| Key | Action |
+| --- | --- |
+| Arrows, Home, End, PgUp, PgDn | Move |
+| Ctrl-T, Ctrl-B | Top, bottom of the file |
+| Ins | Insert or overtype |
+| Del, Backspace | Delete; at the end or start of a line, join lines |
+| F5, then move | Mark a block (F5 again ends it) |
+| Ctrl-X, Ctrl-O (or Ctrl-C), Ctrl-V | Cut, copy, paste the block, or the line when nothing is marked |
+| Ctrl-F, F3 | Find, find again (upper and lower case are the same) |
+| F2 | Save |
+| Ctrl-Q | Quit, asking about unsaved changes |
+| F1 | Lists the keys |
+
+Search > Replace asks at each match (Yes, No, All). The new file is written
+beside the old one and replaces it only once it is complete, so a full disk
+loses nothing. Bytes that are not text are shown as `.` and saved unchanged,
+as are the line endings of the lines you do not touch.
+
+**Differences:** MS-DOS's EDIT was part of QBASIC. This one has no mouse,
+printing or on-line help, and copies with Ctrl-O because Ctrl-C can also
+reach it as the break key. It needs the console: input and output cannot be
+redirected.
 
 ### EDLIN
 
@@ -1097,11 +1198,32 @@ source, `drivers/testdrv.S`, is the smallest driver example.
 
 ## Keys
 
+These edit every line typed at the console, at the prompt and in programs
+that read a line from DOS:
+
 | Key | Effect |
 | --- | --- |
-| Backspace | Deletes the last character of the line |
+| Left, Right, Home, End | Move in the line |
+| Ctrl-Left, Ctrl-Right | Move by words |
+| Backspace, Del | Delete the character before, at the cursor |
+| Ins | Switches between inserting and replacing, for this line |
+| Esc | Clears the line |
 | Ctrl-C | At the prompt, discards the line. In a program, ends it (unless it installed a Ctrl-C handler) |
 | Ctrl-Z, ENTER | End of file when copying from CON |
 
-**Differences:** the console is a serial terminal. There are no function-key
-template editing keys (F1-F6) and no scan codes.
+These work at the prompt only; see [DOSKEY](#doskey):
+
+| Key | Effect |
+| --- | --- |
+| Up, Down | The previous, next command |
+| PgUp, PgDn | The oldest, newest command |
+| F1, F3 | Copy one character, the rest of the previous command |
+| F7 | Lists the history with numbers |
+| F8 | The last command that starts with what is before the cursor; again for the one before |
+| F9 | Asks for the number of a command |
+
+A line longer than the screen is shown on a row of its own that scrolls
+sideways once you move back in it.
+
+**Differences:** keys arrive as a terminal's VT220 sequences; there are no
+scan codes. F2, F4, F5 and F6 of the DOS template are not provided.
