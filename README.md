@@ -196,6 +196,7 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `make unit` | Host-side unit tests in about 6 seconds: kernel routines run in the Unicorn emulator (`pip install unicorn`) against Python references, and the device tree parser against trees built by `dtc` (device-tree-compiler; skipped without it) |
 | `make smoke` | Boots the test image in QEMU and checks about 330 console commands in native mode, then `fsck.fat` on the disk; then a second boot with five more virtio-blk disks (MBR with an extended partition, GPT, corrupt tables, a blank disk) checks `DIR`, `COPY` across drives, `CHKDSK` and a native `INSTALL`, and runs `fsck.fat` on every volume |
 | `make smoke-firmware` | The same checks with ACPI hidden, so the kernel stays in firmware mode |
+| `make shell-test` | `DOSSHELL.EXE` driven by keystrokes through a VT100 screen model, in native and firmware modes; the copies, moves and deletes are then checked on the disk image with mtools and `fsck.fat` |
 | `make util-test` | The MS-DOS 5 and 6 utilities: MOVE, DELTREE, CHOICE, EDIT, DOSKEY and the line editor in native and firmware mode; UNDELETE, SCANDISK and DEFRAG on FAT12/16/32 volumes damaged on purpose, with writes cut off in the middle, checked on the host with `fsck.fat` |
 | `make fat-test` | Stress-tests `src/fat.S` on FAT12/16/32 images under `qemu-aarch64` (needs `gcc-aarch64-linux-gnu`, `libc6-dev-arm64-cross`, `qemu-user`) |
 | `make pi-test` | The Pi SD-card (SDHCI) and UART drivers, bare metal on QEMU `raspi3b`, plus the driver's ADMA2/SDMA paths on QEMU `xlnx-zcu102` |
@@ -316,7 +317,7 @@ native mode and returns to UEFI in firmware mode.
 
 **Utilities** (each a native `NAME.EXE`): `APPEND`, `ASSIGN`, `ATTRIB`,
 `BACKUP`, `CHKDSK`, `CHOICE`, `COMP`, `DEFRAG`, `DELTREE`, `DISKCOMP`,
-`DISKCOPY`, `DOSKEY`, `EDIT`, `EDLIN`, `FC`, `FIND`, `FORMAT`, `JOIN`,
+`DISKCOPY`, `DOSKEY`, `DOSSHELL`, `EDIT`, `EDLIN`, `FC`, `FIND`, `FORMAT`, `JOIN`,
 `LABEL`, `MEM`, `MODE`, `MORE`, `MOVE`, `PRINT`, `RECOVER`, `REPLACE`,
 `RESTORE`, `SCANDISK`, `SORT`, `SUBST`, `SYS`, `TREE`, `UNDELETE` and
 `XCOPY`, plus `INSTALL` and `BASIC`.

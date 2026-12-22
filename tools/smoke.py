@@ -492,6 +492,9 @@ def main():
             # SVC finds the kernel stack anywhere but where the program
             # was entered.
             command('native svc', b'Native AArch64 program OK')
+            # E6h: a protected program runs a COMMAND line, EXIT and a line
+            # that is too long.
+            command('native command', b'from E6h\nNative AArch64 program OK')
             command('dostest', b'DOSTEST PASS')
             process.stdin.write(b'dostest ctrlc\r')
             process.stdin.flush()

@@ -15,6 +15,10 @@ All notable changes to ARM DOS are recorded here. The format follows
   ARM BASIC has `BEEP`, `SOUND` and `PLAY`. `tools/run.py` adds the sound
   device when the host can play it (`--sound`). `make sound-test` records
   and measures the notes.
+- `DOSSHELL`: a full-screen file manager and program launcher in the manner
+  of the MS-DOS 5.0/6.x Shell, with a program list in `DOSSHELL.INI`
+  (`make shell-test`). No task swapping or mouse.
+- Kernel extension `E6h` runs a COMMAND line for a program (`ABI.md`).
 - Firmware mode delivers cursor, editing and function keys as the VT220
   sequences the native USB keyboard sends, and ESC as 1Bh; both were dropped.
 - Utilities from MS-DOS 5 and 6: `EDIT` (full-screen editor), `MOVE`,

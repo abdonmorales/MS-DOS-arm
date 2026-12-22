@@ -65,6 +65,8 @@ jobs:
       - run: make net-test FIRMWARE="$FIRMWARE"
       # virtio-sound: the notes QEMU records are measured.
       - run: make sound-test FIRMWARE="$FIRMWARE"
+      # DOSSHELL.EXE by keystrokes, native and firmware modes.
+      - run: make shell-test FIRMWARE="$FIRMWARE"
       - name: Upload build logs
         if: failure()
         uses: actions/upload-artifact@v4
