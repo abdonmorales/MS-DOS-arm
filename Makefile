@@ -10,7 +10,7 @@ SOURCES := $(wildcard src/*.S)
 FIXTURES := $(wildcard fixtures/*)
 
 .SECONDARY:
-.PHONY: all payloads image pi-image unit smoke smoke-firmware smoke-el2 check validate snapshot fat-test pi-test usb-test fb-test net-test util-test util-test-files util-test-disk iso iso-test rom-generic rom-pi rom-test sdk sdk-test pi4-test clean
+.PHONY: all payloads image pi-image unit smoke smoke-firmware smoke-el2 check validate snapshot fat-test pi-test usb-test fb-test net-test sound-test util-test util-test-files util-test-disk iso iso-test rom-generic rom-pi rom-test sdk sdk-test pi4-test clean
 all: $(BUILD)/BOOTAA64.EFI payloads
 image: $(BUILD)/msdos-arm64.img
 iso: $(BUILD)/armdos.iso
@@ -37,6 +37,12 @@ shell-test: image
 # virtio-net, the E1h packet driver and TFTP.EXE on QEMU user networking.
 net-test: image
 	$(PYTHON) tools/net_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --log $(BUILD)/net-test.log
+
+# virtio-sound: what BASIC and the bell play is recorded by QEMU and the
+# notes are measured. Needs QEMU 8.2 or later.
+sound-test: image
+	$(PYTHON) tools/sound_test.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --log $(BUILD)/sound-test.log
+
 # Native mode entered at EL2 (as on a Raspberry Pi): the kernel drops to EL1.
 smoke-el2: image
 	$(PYTHON) tools/smoke.py $(BUILD)/msdos-arm64.img --firmware $(FIRMWARE) --el2 --log $(BUILD)/smoke-el2.log

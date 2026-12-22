@@ -7,6 +7,7 @@ Boot the live ISO:     run.py --iso images/armdos.iso
 Install to a new disk: run.py --iso images/armdos.iso --disk armdos-disk.img
 Boot the installed disk afterwards: run.py armdos-disk.img
 With a screen window as well:      run.py --screen build/msdos-arm64.img
+Without sound:                     run.py --sound off armdos-disk.img
 
 The image argument and every --disk are writable VirtIO disks; the image is
 the one the firmware tries first, unless --iso is given, in which case the
@@ -23,6 +24,7 @@ import platform
 import re
 import shlex
 import shutil
+import subprocess
 import sys
 
 FIRMWARE_NAMES = ['share/qemu/edk2-aarch64-code.fd']       # under a Homebrew prefix
@@ -96,6 +98,33 @@ def auto_accel():
     return 'tcg'
 
 
+def sound_driver(args):
+    """The QEMU audio driver for --sound, or None for no sound device."""
+    if args.sound == 'off':
+        return None
+    if args.sound != 'auto':
+        return args.sound
+
+    def lists(option):
+        result = subprocess.run([args.qemu, option, 'help'], capture_output=True, text=True)
+        return result.stdout + result.stderr
+
+    system = platform.system()
+    if system == 'Darwin':
+        wanted = ['coreaudio']
+    elif system == 'Windows':
+        wanted = ['dsound']
+    else:
+        # QEMU does not start when a sound server it was told to use is away.
+        runtime = Path(os.environ.get('XDG_RUNTIME_DIR', '/nonexistent'))
+        wanted = [name for name, socket in [('pipewire', 'pipewire-0'), ('pa', 'pulse/native')]
+                  if (runtime / socket).exists()]
+    if not wanted or 'virtio-sound-pci' not in lists('-device'):
+        return None                     # QEMU before 8.2, or nowhere to play
+    drivers = lists('-audiodev').split()
+    return next((name for name in wanted if name in drivers), None)
+
+
 def build_command(args, firmware):
     accel = auto_accel() if args.accel == 'auto' else args.accel
     cpu = 'cortex-a72' if accel == 'tcg' else 'host'
@@ -110,6 +139,10 @@ def build_command(args, firmware):
         cmd += ['-device', 'ramfb', '-serial', 'mon:stdio']
     else:
         cmd += ['-nographic']
+    sound = sound_driver(args)
+    if sound:
+        cmd += ['-audiodev', f'{sound},id=snd0',
+                '-device', 'virtio-sound-pci,audiodev=snd0']
     boot = 0
     if args.iso:
         cmd += ['-device', 'virtio-scsi-pci',
@@ -145,6 +178,9 @@ def main():
     parser.add_argument('--memory', type=positive_mib, default=256, help='RAM in MiB')
     parser.add_argument('--screen', action='store_true',
                         help='also show the console on a screen in a QEMU window (ramfb)')
+    parser.add_argument('--sound', default='auto', metavar='auto|off|DRIVER',
+                        help='sound through this QEMU audio driver, e.g. coreaudio '
+                             '(default auto: on when QEMU and the host support it)')
     parser.add_argument('--print', action='store_true', dest='print_only',
                         help='print the QEMU command instead of running it')
     args = parser.parse_args()

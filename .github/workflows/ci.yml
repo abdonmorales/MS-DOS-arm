@@ -63,6 +63,8 @@ jobs:
       - run: make smoke FIRMWARE="$FIRMWARE"
       # virtio-net, the E1h packet driver and TFTP.EXE on QEMU user networking.
       - run: make net-test FIRMWARE="$FIRMWARE"
+      # virtio-sound: the notes QEMU records are measured.
+      - run: make sound-test FIRMWARE="$FIRMWARE"
       # DOSSHELL.EXE by keystrokes, native and firmware modes.
       - run: make shell-test FIRMWARE="$FIRMWARE"
       - name: Upload build logs

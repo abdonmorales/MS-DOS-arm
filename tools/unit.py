@@ -420,8 +420,8 @@ DISPATCH = {
     0x68: 'dos_commit', 0x69: 'dos_media_id', 0x6a: 'dos_commit',
     0x6b: 'dos_null_function', 0x6c: 'dos_extended_open',
     0xe0: 'disk_services', 0xe1: 'net_services', 0xe2: 'fbcon_dos_info',
-    0xe3: 'mode_services', 0xe4: 'print_services',
-    0xe5: 'dos_reserved_extension', 0xe6: 'dos_run_command',
+    0xe3: 'mode_services', 0xe4: 'print_services', 0xe5: 'sound_services',
+    0xe6: 'dos_run_command',
     0xe7: 'doskey_services',
 }
 
@@ -823,6 +823,105 @@ def test_pcie_math(kernel):
     return calls
 
 
+def test_sound(kernel):
+    """E5h's queue and argument checks, a virtio-sound device that stops
+    answering, and the Raspberry Pi PWM's registers (src/sound.S)."""
+    cpu, calls = kernel.cpu, 0
+
+    def service(*args, want=None, results=3):
+        nonlocal calls
+        calls += 1
+        got = kernel.call('sound_services', *args, results=results)
+        if want is not None and got[:len(want)] != list(want):
+            raise AssertionError(f'E5h{args} = {got}, expected {want}')
+        return got
+
+    def word(address, value=None, size=4):
+        if value is None:
+            return int.from_bytes(cpu.mem_read(address, size), 'little')
+        cpu.mem_write(address, value.to_bytes(size, 'little'))
+
+    def variable(name, value=None):
+        return word(kernel.address(name), value, 8)
+
+    service(0, want=(0, 0, 64))
+    for arguments in ((1, 440, 0), (1, 440, 4194305), (1, 1, 10), (1, 19, 10),
+                      (1, 440, 1 << 32)):
+        service(*arguments, want=(87, 1))
+    service(4, want=(1, 1))
+    # No device: one note is current, 64 wait, the next is refused.
+    for hz in [0, 20, 20000, 32767] + [440] * 61:
+        service(1, hz, 4194304, want=(0, 0))
+    service(1, 440, 10, want=(170, 1))
+    service(3, want=(65, 0, 1))
+    service(2, want=(0, 0))
+    service(3, want=(0, 0, 0))
+
+    # A virtio-sound device that takes no buffers is given up after 3 s and
+    # its remaining note goes on as a silent one.
+    device = SCRATCH + 0x1000
+    memory = SCRATCH + 0x10000
+    cpu.mem_write(device, b'\xff' * 64)
+    for name, value in (('snd_driver', 1), ('snd_mem', memory), ('snd_common', device),
+                        ('snd_tx_notify', device + 0x100), ('snd_ctl_notify', device + 0x104),
+                        ('snd_free', 0xff)):
+        variable(name, value)
+    service(1, 1000, 60000, want=(0, 0))
+    if variable('snd_posted') != 8 or variable('snd_free') != 0:
+        raise AssertionError('the slots were not all posted')
+    pcm = [int.from_bytes(cpu.mem_read(memory + 0x1000 + 4 * n, 2), 'little', signed=True)
+           for n in range(4096)]
+    if max(pcm) != 6000 or min(pcm) != -6000 or abs(sum(pcm)) > 6000 * 24:
+        raise AssertionError('1000 Hz was not rendered as a square wave')
+    for tick in range(300):
+        if variable('snd_driver') != 1:
+            raise AssertionError(f'the device was given up after {tick} ticks')
+        kernel.call('snd_tick', results=1)
+        calls += 1
+    if variable('snd_driver') != 0 or word(device + 20, size=1) != 0:
+        raise AssertionError('a stuck device was not reset and given up')
+    service(3, want=(1, 0, 1))
+    service(2)
+
+    # Pi 3B, 3B+, 3A+ and 4B have the jack; Zero 2 W, CM3, CM4, 400 and
+    # old-style codes must leave the pins and the PWM alone.
+    for peripherals in (0x3f000000, 0xfe000000):
+        for page in (0x101000, 0x200000, 0x20c000):
+            cpu.mem_map(peripherals + page, 0x1000)
+    for model, revision, clock in ((3, 0xa02082, 9600000), (3, 0xa020d3, 9600000),
+                                   (3, 0x9020e0, 9600000), (4, 0xc03111, 9000000),
+                                   (3, 0x902120, 0), (3, 0xa020a0, 0), (4, 0xa03140, 0),
+                                   (4, 0xc03130, 0), (3, 0x000010, 0)):
+        base = 0x3f000000 if model == 3 else 0xfe000000
+        pwm = base + (0x20c000 if model == 3 else 0x20c800)
+        variable('snd_driver', 0)
+        variable('snd_pwm', 0)
+        word(base + 0x200010, 0x3fffffff)
+        word(pwm, 0x1234)
+        kernel.call('snd_pi_init', model, revision, results=1)
+        calls += 1
+        pins = word(base + 0x200010)
+        if not clock:
+            if (pins, word(pwm), variable('snd_driver')) != (0x3fffffff, 0x1234, 0):
+                raise AssertionError(f'revision {revision:#x} was touched')
+            continue
+        divider = {9600000: 2, 9000000: 6}[clock]
+        state = (pins, word(pwm), variable('snd_driver'), word(base + 0x1010a0),
+                 word(base + 0x1010a4))
+        if state != (0x3fffffe4, 0, 2, 0x5a000011, 0x5a000000 | divider << 12):
+            raise AssertionError(f'revision {revision:#x}: {[hex(n) for n in state]}')
+        for hz in (20, 440, 20000):
+            service(1, hz, 1000)
+            registers = [word(pwm + n) for n in (0, 0x10, 0x14, 0x20, 0x24)]
+            period = clock // hz
+            if registers != [0x8181, period, period // 8, period, period // 8]:
+                raise AssertionError(f'PWM for {hz} Hz: {registers}')
+            service(2)
+            if word(pwm) != 0:
+                raise AssertionError('the PWM was left on')
+    return calls
+
+
 def test_firmware_keys(kernel):
     """plat_poll_key in firmware mode: every EFI scan code against the bytes
     a VT220 (and the USB keyboard driver) sends."""
@@ -866,7 +965,7 @@ def test_firmware_keys(kernel):
 TESTS = [test_wildcard_strings, test_dates, test_pack_efi_time, test_wildcard_bytes,
          test_dispatcher, test_fdt_console, test_pe_loader, test_unix_to_dos,
          test_efi_unix, test_rtc_pl031, test_pcie_math, test_uart_types,
-         test_spcr, test_firmware_keys]
+         test_spcr, test_sound, test_firmware_keys]
 
 
 def run_test(build, nm, test):

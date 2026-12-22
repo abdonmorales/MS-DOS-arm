@@ -146,6 +146,7 @@ efi_return:
     cbz x1, 1f
     b plat_shutdown             // firmware is gone: power off instead
 1:
+    bl snd_shutdown
     mov x0, x19
     ldp x21, x22, [sp], #16
     ldp x19, x20, [sp], #16
@@ -688,6 +689,9 @@ fs_return:
 // w0 = byte. A DEVICE= driver that took over CON (ANSI.SYS) sees every
 // console byte; its own output goes straight to the UART (see con_busy).
 putc:
+    cmp w0, #7                  // BEL: the speaker (src/sound.S)
+    b.eq snd_putc_bell
+putc_raw:                       // the same for AUX, where 07h is data
     address x10, con_busy
     ldr x11, [x10]
     cbnz x11, plat_putc
@@ -1219,6 +1223,7 @@ selftest_saved_cwd: .skip 256
 .include "src/sdhci.S"
 .include "src/rpi.S"
 .include "src/vnet.S"
+.include "src/sound.S"
 .include "src/usb.S"
 .include "src/xhci.S"
 .include "src/bcm2711_pcie.S"

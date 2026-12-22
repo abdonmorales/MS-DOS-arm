@@ -50,10 +50,14 @@ dos_call_dispatch:
 dos_call_table:
     // Every DOS call is an idle point for the PRINT spooler (src/print.S):
     // no file system operation is in progress when a call starts.
+    // So is it for the sound on boards without a tick (src/sound.S).
     adrp x9, print_state
     add x9, x9, :lo12:print_state
     ldr x10, [x9, #PS_COUNT]
     ldr x11, [x9, #PS_MSG_LEN]
+    orr x10, x10, x11
+    adrp x9, snd_active
+    ldr x11, [x9, :lo12:snd_active]
     orr x10, x10, x11
     cbz x10, 3f
     stp x0, x1, [sp, #-80]!
@@ -62,6 +66,7 @@ dos_call_table:
     stp x6, x7, [sp, #48]
     str x8, [sp, #64]
     bl print_spool_idle
+    bl snd_idle
     ldr x8, [sp, #64]
     ldp x6, x7, [sp, #48]
     ldp x4, x5, [sp, #32]
@@ -240,7 +245,7 @@ dos_table:
     dosfn dos_reserved_extension    // E2 (fbcon_dos_info, before the table)
     dosfn mode_services             // E3 (ARM DOS MODE device settings)
     dosfn print_services            // E4 (ARM DOS PRINT spooler)
-    dosfn dos_reserved_extension    // E5 (reserved)
+    dosfn sound_services            // E5 (ARM DOS sound)
     dosfn dos_run_command           // E6 (ARM DOS command line, INT 2Eh)
     dosfn doskey_services           // E7 (ARM DOS DOSKEY)
 
@@ -654,6 +659,9 @@ ctrl_c_raise:
     address x0, process_frames
     ldr x0, [x0]
     cbz x0, 2f
+    bl snd_stop                 // its music ends with the program
+    address x0, process_frames
+    ldr x0, [x0]
     mov x1, #1
     str x1, [x0, #848]          // termination type 1 (Ctrl-C)
     mov x0, #0

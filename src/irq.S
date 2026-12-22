@@ -116,6 +116,7 @@ irq_dispatch:
     b.ne 2f
     bl irq_tick
     bl irq_uart_rx
+    bl snd_tick                 // keep the sound going (src/sound.S)
     b 4f
 2:
     ldv x2, irq_uart_id

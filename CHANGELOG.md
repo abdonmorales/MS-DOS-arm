@@ -8,6 +8,13 @@ All notable changes to ARM DOS are recorded here. The format follows
 
 ### Added
 
+- Sound (`src/sound.S`): one PC-speaker-style voice with a background note
+  queue, kernel call `E5h`. It plays through virtio-sound on QEMU `virt`
+  (QEMU 8.2 or later) and, unverified on hardware, the headphone jack of the
+  Raspberry Pi 3A+, 3B, 3B+ and 4B in native mode. The bell character rings, and
+  ARM BASIC has `BEEP`, `SOUND` and `PLAY`. `tools/run.py` adds the sound
+  device when the host can play it (`--sound`). `make sound-test` records
+  and measures the notes.
 - `DOSSHELL`: a full-screen file manager and program launcher in the manner
   of the MS-DOS 5.0/6.x Shell, with a program list in `DOSSHELL.INI`
   (`make shell-test`). No task swapping or mouse.

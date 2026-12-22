@@ -204,6 +204,7 @@ con_read_key:
 3:
     bl con_poll_key
     cbnz x0, 2f
+    bl snd_idle                 // sound, on boards without a tick
     bl tick_idle                // tick hooks: the INT 28h idle point
     yield
     bl print_spool_idle         // waiting for a key: PRINT may print

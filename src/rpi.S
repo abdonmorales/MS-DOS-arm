@@ -102,6 +102,35 @@ plat_pi_reserve:
     add sp, sp, #16
     unframe
 
+// x0 = model. The headphone jack, if the board's revision code (firmware
+// mailbox) says it has one (src/sound.S).
+plat_pi_sound:
+    enter
+    mov x19, x0
+    ldv x20, plat_pi_area
+    cbz x20, 9f
+    str wzr, [x20, #20]
+    mov x2, #RPI4_PERI
+    mov x0, #RPI3_PERI
+    cmp x19, #4
+    csel x0, x2, x0, eq
+    mov x2, #RPI_MAILBOX
+    add x0, x0, x2
+    mov x1, x20
+    mov x2, #0
+    movz w3, #0x0002
+    movk w3, #0x0001, lsl #16   // tag: GET_BOARD_REVISION
+    bl sd_mbox_query
+    ldr w0, [x20, #4]
+    mov w1, #0x80000000         // answered?
+    cmp w0, w1
+    b.ne 9f
+    mov x0, x19
+    ldr w1, [x20, #20]          // its first value word
+    bl snd_pi_init
+9:
+    leave
+
 // After ExitBootServices: initialise the card on this Pi's controller and
 // set up DMA. Returns x0 = 0, or sd_init's failing step.
 plat_pi_sd_start:
@@ -109,6 +138,7 @@ plat_pi_sd_start:
     stp x19, x20, [sp, #-16]!
     bl plat_pi_model
     mov x19, x0
+    bl plat_pi_sound            // while the DMA area is still free
     cmp x19, #4
     b.eq 4f
     movz x0, #(RPI3_EMMC & 0xffff)
