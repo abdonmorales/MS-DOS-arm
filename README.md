@@ -54,15 +54,16 @@ You need an Apple Silicon Mac (or any ARM64 or x86_64 host; see
 brew install qemu
 git clone https://github.com/abdonmorales/MS-DOS-arm.git
 cd MS-DOS-arm
-python3 tools/fetch_release.py armdos.iso
+python3 tools/fetch_release.py --tag v4.0-preview armdos.iso
 python3 tools/run.py --iso images/armdos.iso --disk armdos-disk.img
 ```
 
 `fetch_release.py` downloads the live ISO of the
-[latest release](https://github.com/abdonmorales/MS-DOS-arm/releases/latest)
+[v4.0-preview release](https://github.com/abdonmorales/MS-DOS-arm/releases/tag/v4.0-preview)
 into `images/` and checks it against the release's `SHA256SUMS` (see
-[images/README.md](images/README.md); `run.py --iso latest` does both steps
-at once). `run.py` then boots it with
+[images/README.md](images/README.md)). Name the tag: GitHub does not count
+previews as the latest release, so without `--tag`, and with
+`run.py --iso latest`, you get the older v0.1.0. `run.py` then boots it with
 a blank 512 MiB disk `armdos-disk.img` attached (created if it does not exist).
 At the `A:\>` prompt, look around (`DIR`, `MEM`, `BASIC`), then type
 `INSTALL` to install ARM DOS onto that disk. Quit QEMU with **Ctrl-A, then
@@ -83,7 +84,7 @@ speed. This was tested on an Apple M3 Pro (macOS 27.2, Homebrew QEMU 11.1).
 | Option | Meaning |
 | --- | --- |
 | `image` | Raw disk image to boot (writable VirtIO disk) |
-| `--iso FILE` | Live ISO on a read-only CD drive; it boots first even with other disks attached. `--iso latest` downloads and verifies the latest release ISO into `images/` first |
+| `--iso FILE` | Live ISO on a read-only CD drive; it boots first even with other disks attached. `--iso latest` downloads and verifies the latest release ISO into `images/` first (not previews: currently v0.1.0) |
 | `--disk FILE` | Extra writable disk, such as an `INSTALL` target; created blank and sparse if missing (repeatable) |
 | `--disk-size N` | Size of a created `--disk` (default `512M`, minimum `64M`) |
 | `--firmware FILE` | ARM64 UEFI firmware; by default it is looked up where Homebrew, Debian/Ubuntu and Fedora install it |
@@ -98,7 +99,7 @@ Some examples:
 ```sh
 python3 tools/run.py build/msdos-arm64.img                  # the test disk image you built
 python3 tools/run.py --iso build/armdos.iso --disk d.img    # your own ISO build
-python3 tools/run.py --iso latest --disk d.img              # fetch the latest release ISO and boot it
+python3 tools/run.py --iso latest --disk d.img              # fetch the latest non-preview ISO and boot it
 python3 tools/run.py --print --iso images/armdos.iso        # show the raw QEMU command
 ```
 
@@ -184,7 +185,7 @@ state and verified package hashes, and `source tools/env.sh` puts them on
 | `fixtures/` | Files copied onto the test disk image (batch files, `CONFIG.SYS`, `PRIMES.BAS`, ...) |
 | `tools/` | Image, ISO and PE32+ packagers, the QEMU launcher and the test drivers |
 | `tests/` | Host-side FAT tests and the bare-metal Pi driver tests |
-| `images/` | Where `tools/fetch_release.py` puts release downloads (not committed; images are on the [Releases page](https://github.com/abdonmorales/MS-DOS-arm/releases/latest)) |
+| `images/` | Where `tools/fetch_release.py` puts release downloads (not committed; images are on the [Releases page](https://github.com/abdonmorales/MS-DOS-arm/releases)) |
 | `.github/workflows/` | CI on every push and pull request, a nightly fuzz/validate run, and the tag-triggered Release build |
 | [ABI.md](ABI.md) | The native program ABI: every DOS function from 00h to 6Ch |
 | [PORT_STATUS.md](PORT_STATUS.md) | Definition of done and milestone status |

@@ -1,7 +1,7 @@
 # ARM DOS images
 
 Prebuilt images are published on the
-**[Releases page](https://github.com/abdonmorales/MS-DOS-arm/releases/latest)**,
+**[Releases page](https://github.com/abdonmorales/MS-DOS-arm/releases)**,
 not committed to the repository. This folder is where
 `tools/fetch_release.py` puts them; everything here except this README is
 ignored by Git.
@@ -21,15 +21,15 @@ ignored by Git.
 The easy way, from a clone of the repository (Python 3, no other tools):
 
 ```sh
-python3 tools/fetch_release.py armdos.iso      # just the live ISO
-python3 tools/fetch_release.py                 # every asset
-python3 tools/fetch_release.py --tag v4.0-preview  # a specific release
+python3 tools/fetch_release.py --tag v4.0-preview armdos.iso   # just the live ISO
+python3 tools/fetch_release.py --tag v4.0-preview              # every asset
 python3 tools/run.py --iso images/armdos.iso --disk armdos-disk.img
 ```
 
 `fetch_release.py` downloads into `images/`, checks every file against the
 release's `SHA256SUMS` and discards anything that does not match.
-`python3 tools/run.py --iso latest` does the same for the ISO and boots it.
+Without `--tag` it takes the latest release that is not a preview (currently
+v0.1.0). `python3 tools/run.py --iso latest` does that for the ISO and boots it.
 
 By hand, download the assets and `SHA256SUMS` from the Releases page into one
 folder, then:
